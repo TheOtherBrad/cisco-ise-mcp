@@ -582,6 +582,25 @@ export CISCO_ISE__RADIUS_ONLY__ISE_PASSWORD_FILE=/run/secrets/radius_ise_pw
 See `.env.example` for a template. **Resolution order per deployment:**
 environment variable → `*_FILE` secret file → OS keyring. The first one found wins.
 
+#### Running in a container
+
+The repository includes a `Dockerfile`. The image contains no credentials and no
+deployments, runs as a non-root user, and keeps its registry in `/config`. It is
+**read-only by default**, like the server itself.
+
+```bash
+docker build -t cisco-ise-mcp .
+docker run -i --rm \
+  -v "$HOME/.config/cisco-ise-mcp:/config" \
+  -e CISCO_ISE__RADIUS_ONLY__ISE_PASSWORD_FILE=/run/secrets/radius_ise_pw \
+  -v /path/to/secret:/run/secrets/radius_ise_pw:ro \
+  cisco-ise-mcp
+```
+
+To enable write tools, build with `--build-arg ISE_MCP_ALLOW_DESTRUCTIVE=1` or run with
+`-e CISCO_ISE_MCP_ALLOW_DESTRUCTIVE=1`. Every write still requires `confirm=true` and
+is audited.
+
 ## 8. Data Connect setup (per deployment)
 
 Data Connect is the read-only reporting database. Each deployment uses its **own**
@@ -740,6 +759,7 @@ each user-settable variable's **name, function, accepted values and default**.
 | `CISCO_ISE_MCP_LOG_RETENTION_DAYS` | How many days of daily audit logs (`<config home>/logs/YYYY-MM-DD.log`) are kept. Older files are deleted at startup and once a day. It is an environment setting, not a `deployments.json` field, so the AI agent can never shorten its own audit trail. See [§16](#16-security-notes) for the log format. | Whole number of days. Below 90 is raised to **90**; above 3650 is lowered to **3650**; non-numbers fall back to the default. | `365` |
 | `CISCO_ISE_MCP_LOG_LEVEL` | Detail of the server's diagnostic log. This is separate from the audit log, and it is written to **stderr** because stdout carries the MCP protocol. | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` (any case; an invalid value means `WARNING`) | `WARNING` |
 | `CISCO_ISE_MCP_STRUCTURED` | Also send MCP `structuredContent` (MCP 2.x clients only). It duplicates the text result, so it is off to save tokens. | `1`, `true`, `yes`, `on` (any case) = on; anything else = off | off |
+| `CISCO_ISE_MCP_SECRET_CACHE_TTL` | How long (seconds) a password read from the OS keyring is kept in memory, to avoid a Keychain/Credential Manager read on every call. Cleared at once by `set-credential`, any deployment change, or an HTTP 401 from ISE. Environment-variable and `*_FILE` secrets are never cached. | `0`–`3600`; `0` disables the cache | `60` |
 | `CISCO_ISE_MCP_RAW_ERS` | Return ERS responses verbatim, keeping per-row `link` objects and `nextPage`/`previousPage`. These are normally replaced by `has_next`/`has_previous` to save tokens. | `1`, `true`, `yes`, `on` (any case) = on; anything else = off | off |
 
 ### 10.3 Resource limits (environment ceilings)

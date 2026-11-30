@@ -583,7 +583,27 @@ def _openapi_index(spec_file: str, cache: dict) -> dict:
     return cache[spec_file]
 
 
-def _op_desc(op: dict, fallback: str) -> str:
+# Curated descriptions that replace a wrong or copy-pasted spec summary (D3,
+# v1.1.1). Keyed by tool. Each entry fixes a real defect in the ISE spec text:
+#   coa_*                  spec says "Get CoA ... status", but the call SENDS a
+#                          CoA (destructive) — contradicted the annotations.
+#   posture_session_count  spec reuses the ActiveCount summary.
+#   license_eval_get       spec reuses the registration summary.
+#   radius_global_...      spec typo "execption".
+_DESC_OVERRIDES = {
+    "coa_reauth": "Send a CoA re-authentication to the NAD for a live session. "
+                  "Disrupts the session.",
+    "coa_disconnect": "Send a CoA disconnect to the NAD for a live session, "
+                      "ending it. Disrupts the session.",
+    "posture_session_count": "Count active sessions that have a posture assessment.",
+    "license_eval_get": "License - evaluation license status and remaining days.",
+    "radius_global_exception_list": "Network Access - Get global exception rules.",
+}
+
+
+def _op_desc(op: dict, fallback: str, tool: str = "") -> str:
+    if tool in _DESC_OVERRIDES:
+        return _DESC_OVERRIDES[tool]
     summary = (op.get("summary") or "").strip()
     if summary and summary.lower() not in ("get-all", "get", "create", "update", "delete"):
         return summary
@@ -618,7 +638,7 @@ def build_openapi(openapi_dir: Path) -> list:
             "tool": tool, "method": method, "path": path,
             "params": _PLACEHOLDER_RE.findall(path),
             "body": bool(op.get("requestBody")) or method.upper() in ("POST", "PUT", "PATCH"),
-            "desc": _op_desc(op, fallback),
+            "desc": _op_desc(op, fallback, tool),
             "category": category,
         })
     if warnings:
@@ -675,7 +695,7 @@ def build_monitoring(spec_path: Path) -> list:
             "tool": tool, "method": method, "path": full,
             "params": _PLACEHOLDER_RE.findall(full),
             "body": bool(op.get("requestBody")),
-            "desc": _op_desc(op, fallback),
+            "desc": _op_desc(op, fallback, tool),
             "category": category,
         })
     if warnings:

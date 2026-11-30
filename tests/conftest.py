@@ -23,3 +23,14 @@ def read_audit(home):
     from pathlib import Path
     path = Path(home) / "logs" / f"{datetime.now().astimezone():%Y-%m-%d}.log"
     return [json.loads(line.split(" ", 1)[1]) for line in path.read_text().splitlines()]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_process_caches():
+    """v1.1.1 caches (HTTP clients, keyring secrets) must not leak between tests."""
+    from cisco_ise_mcp import clients, config
+    clients.reset_for_tests()
+    config.clear_secret_cache()
+    yield
+    clients.reset_for_tests()
+    config.clear_secret_cache()

@@ -23,7 +23,7 @@
     "path": "/admin/API/mnt/Session/PostureCount",
     "params": [],
     "body": false,
-    "desc": "Get Active Session Count",
+    "desc": "Count active sessions that have a posture assessment.",
     "category": "Sessions"
   },
   {
@@ -131,7 +131,7 @@
       "type"
     ],
     "body": false,
-    "desc": "Get CoA reauthentication status",
+    "desc": "Send a CoA re-authentication to the NAD for a live session. Disrupts the session.",
     "category": "CoA"
   },
   {
@@ -144,7 +144,7 @@
       "option"
     ],
     "body": false,
-    "desc": "Get CoA disconnect status",
+    "desc": "Send a CoA disconnect to the NAD for a live session, ending it. Disrupts the session.",
     "category": "CoA"
   },
   {

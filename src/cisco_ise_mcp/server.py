@@ -460,52 +460,76 @@ _UPDATE_FIELDS = (_ADD_FIELDS - {"make_default"})
 
 
 async def _probe_deployment(selector: str) -> dict:
-    """Read-only live connectivity check (ERS GET + Data Connect SELECT 1)."""
-    out: dict = {}
-    # ERS / Open API reachability + auth
-    try:
-        from cisco_ise_mcp.openapi.client import ISEErSClient
-        cfg = config.get_config(selector, surface="ers")
-        client = ISEErSClient(host=cfg["ise_host"], port=cfg["ise_ers_port"],
-                              username=cfg["ise_username"], password=cfg["ise_password"],
-                              verify_ssl=cfg["verify_ssl"], ca_cert_path=cfg.get("ca_cert_path", ""))
+    """Read-only live connectivity check (ERS GET + Data Connect SELECT 1).
+
+    P9: the deployment config is resolved once and the two probes run in
+    parallel (except for '.local' hosts, see below), so the check takes as
+    long as the slower probe, not the sum.
+    The probe uses its own short-lived clients, never the shared cache, so a
+    test always does a fresh TLS handshake and login.
+    """
+    cfg = config.get_config(selector)  # no secret required; checked per probe
+
+    async def ers() -> dict:
         try:
-            await client.ers_get("node", page=1, size=1)
-            out["ers"] = {"ok": True, "detail": "ERS reachable and credentials accepted."}
-        finally:
-            await client.close()
-    except Exception as exc:  # noqa: BLE001
-        out["ers"] = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
-
-    # Data Connect reachability + auth
-    cfg_dc = config.get_config(selector)
-    if not cfg_dc.get("dataconnect_enabled"):
-        out["dataconnect"] = {"skipped": "Data Connect is disabled for this deployment."}
-        return out
-    try:
-        from cisco_ise_mcp.dataconnect.client import ISEDataConnectClient
-        cfg = config.get_config(selector, surface="dataconnect")
-        dc_host = cfg["dataconnect_host"]
-        client = ISEDataConnectClient(
-            host=dc_host, port=cfg["dataconnect_port"], password=cfg["dataconnect_password"],
-            user=cfg["dataconnect_user"], sid=cfg["dataconnect_sid"],
-            wallet_path=cfg["dataconnect_wallet_path"], cert_path=cfg["dataconnect_cert_path"],
-            mode=cfg["dataconnect_mode"], verify_ssl=cfg["dataconnect_verify_ssl"],
-            os_trust=cfg["dataconnect_os_trust"],
-            oracle_client_lib=cfg["dataconnect_oracle_client_lib"])
-
-        def _q():
+            from cisco_ise_mcp.openapi.client import ISEErSClient
+            if not cfg.get("ise_password") or not cfg.get("ise_username"):
+                # Same error text as before, from the surface-checked path.
+                config.get_config(cfg["_slug"], surface="ers")
+            client = ISEErSClient(host=cfg["ise_host"], port=cfg["ise_ers_port"],
+                                  username=cfg["ise_username"], password=cfg["ise_password"],
+                                  verify_ssl=cfg["verify_ssl"],
+                                  ca_cert_path=cfg.get("ca_cert_path", ""))
             try:
-                client.execute_query("SELECT 1 AS OK FROM DUAL")
-                return {"ok": True,
-                        "detail": f"Data Connect reachable at {dc_host}:{cfg['dataconnect_port']} and credentials accepted."}
+                await client.ers_get("node", page=1, size=1)
+                return {"ok": True, "detail": "ERS reachable and credentials accepted."}
             finally:
-                client.close()
+                await client.close()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
 
-        out["dataconnect"] = await asyncio.wait_for(asyncio.to_thread(_q), timeout=30)
-    except Exception as exc:  # noqa: BLE001
-        out["dataconnect"] = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
-    return out
+    async def dataconnect() -> dict:
+        if not cfg.get("dataconnect_enabled"):
+            return {"skipped": "Data Connect is disabled for this deployment."}
+        try:
+            from cisco_ise_mcp.dataconnect.client import ISEDataConnectClient
+            if not cfg.get("dataconnect_password"):
+                config.get_config(cfg["_slug"], surface="dataconnect")
+            dc_host = cfg["dataconnect_host"]
+            client = ISEDataConnectClient(
+                host=dc_host, port=cfg["dataconnect_port"], password=cfg["dataconnect_password"],
+                user=cfg["dataconnect_user"], sid=cfg["dataconnect_sid"],
+                wallet_path=cfg["dataconnect_wallet_path"], cert_path=cfg["dataconnect_cert_path"],
+                mode=cfg["dataconnect_mode"], verify_ssl=cfg["dataconnect_verify_ssl"],
+                os_trust=cfg["dataconnect_os_trust"],
+                oracle_client_lib=cfg["dataconnect_oracle_client_lib"])
+
+            def _q():
+                try:
+                    client.execute_query("SELECT 1 AS OK FROM DUAL")
+                    return {"ok": True,
+                            "detail": f"Data Connect reachable at {dc_host}:{cfg['dataconnect_port']} and credentials accepted."}
+                finally:
+                    client.close()
+
+            return await asyncio.wait_for(asyncio.to_thread(_q), timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+
+    hosts = (cfg.get("ise_host", ""), cfg.get("dataconnect_host", ""))
+    if any(_is_mdns_host(h) for h in hosts):
+        # Two simultaneous lookups of a '.local' (mDNS) name stall one of them
+        # for ~5 s in the macOS resolver (measured on the lab: 200 ms -> 5.2 s),
+        # which costs far more than parallelism saves. Probe one at a time.
+        ers_res = await ers()
+        dc_res = await dataconnect()
+    else:
+        ers_res, dc_res = await asyncio.gather(ers(), dataconnect())
+    return {"ers": ers_res, "dataconnect": dc_res}
+
+
+def _is_mdns_host(host: str) -> bool:
+    return str(host or "").strip().rstrip(".").lower().endswith(".local")
 
 
 async def _test_deployment(arguments: dict) -> dict:
@@ -779,6 +803,7 @@ _MAX_VALIDATION_ERRORS = 5
 
 
 def _validators() -> dict:
+    """Argument validators, one per tool. Built by ``warm_up()`` at startup (P5)."""
     global _VALIDATORS
     if _VALIDATORS is None:
         from jsonschema import Draft202012Validator
@@ -908,7 +933,16 @@ async def call_tool(name: str, arguments: dict) -> compat.ToolResult:
         return _err(_error_payload(e))
 
 
-server = compat.make_server("cisco-ise-mcp", "1.1.0", _list_tools, call_tool)
+def _version() -> str:
+    """Installed package version (single source: pyproject.toml)."""
+    try:
+        import importlib.metadata
+        return importlib.metadata.version("cisco-ise-mcp")
+    except Exception:  # noqa: BLE001 — source checkout without metadata
+        return "1.1.1"
+
+
+server = compat.make_server("cisco-ise-mcp", _version(), _list_tools, call_tool)
 
 
 def _configure_logging() -> None:
@@ -934,7 +968,48 @@ def main():
     _configure_logging()
     config.ensure_registry()
     audit.startup()
-    asyncio.run(compat.serve(server))
+    warm_up()
+    asyncio.run(_serve())
+
+
+def warm_up() -> None:
+    """Do one-time work before the first request (P5).
+
+    Imports jsonschema and builds every validator now, so the first tool call
+    does not pay for it (about 30-60 ms, more on a cold disk).
+    """
+    try:
+        _validators()
+    except Exception as exc:  # noqa: BLE001 — never block startup; built lazily instead
+        logger.warning("could not pre-build argument validators: %s", exc)
+
+
+async def _serve() -> None:
+    """Run the stdio server, then release pooled resources (P11).
+
+    Runs on normal exit, client disconnect and Ctrl-C (asyncio.run cancels the
+    task, so the ``finally`` still executes). Without this, cached HTTPS
+    connections and Oracle sessions on the MnT node were left to time out.
+    """
+    try:
+        await compat.serve(server)
+    finally:
+        await shutdown()
+
+
+async def shutdown() -> None:
+    """Close cached HTTP clients and Data Connect pools. Never raises."""
+    from cisco_ise_mcp import clients
+    from cisco_ise_mcp.dataconnect.client import close_all_pools
+    try:
+        await clients.close_all_clients()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("closing HTTP clients at shutdown failed: %s", exc)
+    try:
+        # pool.close() may block on the network; keep it off the loop, bounded.
+        await asyncio.wait_for(asyncio.to_thread(close_all_pools), timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("closing Data Connect pools at shutdown failed: %s", exc)
 
 
 if __name__ == "__main__":

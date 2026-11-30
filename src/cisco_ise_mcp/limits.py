@@ -309,10 +309,14 @@ def get_limiter(slug: str, surface: str, registry: Optional[dict] = None) -> Sur
         loop = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
+    policy = resolve_policy(surface, slug, registry)
     cached = _LIMITERS.get(key)
-    if cached is not None and cached[0] is loop:
+    # P10: reuse only while the effective limits are unchanged, so a registry
+    # limit edit takes effect on the next call instead of after a restart.
+    # Calls already holding a slot on the old limiter finish normally.
+    if cached is not None and cached[0] is loop and cached[1].policy == policy:
         return cached[1]
-    limiter = SurfaceLimiter(resolve_policy(surface, slug, registry))
+    limiter = SurfaceLimiter(policy)
     _LIMITERS[key] = (loop, limiter)
     return limiter
 

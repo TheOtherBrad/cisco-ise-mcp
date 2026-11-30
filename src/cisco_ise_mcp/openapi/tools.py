@@ -28,7 +28,7 @@ from typing import Any
 from mcp.types import Tool
 
 from cisco_ise_mcp import _mcpcompat as compat
-from cisco_ise_mcp import catalog
+from cisco_ise_mcp import catalog, clients
 from cisco_ise_mcp.config import get_config, surface_limits, with_deployment
 from cisco_ise_mcp.limits import get_limiter
 from cisco_ise_mcp.openapi.client import ISEErSClient
@@ -175,24 +175,15 @@ async def handle_ers_tool(name: str, arguments: dict) -> compat.ToolResult:
     """Dispatch an ERS tool call."""
     cfg = get_config(arguments.get("deployment"), surface="ers")
     limiter = get_limiter(cfg["_slug"], "ers", surface_limits(cfg, "ers"))
-    client = ISEErSClient(
-        host=cfg["ise_host"],
-        port=cfg.get("ise_ers_port", 443),
-        username=cfg["ise_username"],
-        password=cfg["ise_password"],
-        verify_ssl=cfg.get("verify_ssl", True),
-        ca_cert_path=cfg.get("ca_cert_path", ""),
-        max_connections=limiter.policy.max_concurrent,
-    )
-    try:
-        # Cisco documents ~100 concurrent ERS connections per deployment, shared
-        # with pxGrid, the admin GUI and every other integration — so this server
-        # claims only a small slice rather than the whole budget.
+    # Cisco documents ~100 concurrent ERS connections per deployment, shared
+    # with pxGrid, the admin GUI and every other integration — so this server
+    # claims only a small slice rather than the whole budget. The client (and
+    # its TLS connections) is reused across calls while the config is unchanged.
+    async with clients.admin_lease(cfg, "ers", ISEErSClient, cfg.get("ise_ers_port", 443),
+                                   limiter.policy.max_concurrent) as client:
         async with limiter.slot():
             result = await _dispatch_ers(client, name, arguments)
-        return compat.text_result(result)
-    finally:
-        await client.close()
+    return compat.text_result(result)
 
 
 async def _dispatch_ers(client: ISEErSClient, name: str, args: dict) -> Any:

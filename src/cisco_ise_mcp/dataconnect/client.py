@@ -31,12 +31,14 @@ import logging
 import os
 import re as _re
 import ssl
+import threading
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
 from cisco_ise_mcp.limits import LimitExceeded  # noqa: E402 — after logger, no cycle
 from cisco_ise_mcp.dataconnect import sql_guard  # noqa: E402
+from cisco_ise_mcp.clients import file_identity, fingerprint  # noqa: E402
 
 # Driver codes meaning "call_timeout expired": the statement was cancelled on the
 # server via an out-of-band break. DPI-1080 additionally means the connection is
@@ -236,24 +238,72 @@ def _inject_row_bound(sql: str, policy: Any) -> str:
 # init_oracle_client() is global and may be called only once per process.
 _THICK_INITIALIZED = False
 
-# Process-wide Oracle session pools, keyed by user@host:port/sid. Pooling replaces
-# a full TCPS handshake + Oracle authentication + dedicated server process on the
-# MnT node for EVERY query — on Oracle, connection establishment is often costlier
-# than the query itself.
+# Process-wide Oracle session pools. Pooling replaces a full TCPS handshake +
+# Oracle authentication + dedicated server process on the MnT node for EVERY
+# query — on Oracle, connection establishment is often costlier than the query.
+#
+# Keyed by endpoint (user@host:port/sid:mode) -> (fingerprint, pool). The
+# fingerprint covers everything else a pooled session was built with: the
+# password, verify_ssl / os_trust, the pinned cert or wallet (path AND file
+# identity) and the pool size. When it changes (for example an operator turns
+# dataconnect_verify_ssl back on, or rotates the password), the old pool is
+# retired and the next query builds a new one with the new TLS context.
+# Before v1.1.1 the old pool, and its CERT_NONE context, lived until restart.
 _POOLS: dict = {}
-# Endpoints where pool creation was refused (e.g. an ssl_context the pool path does
-# not accept). Those fall back to per-call connect rather than weakening TLS.
+# Pools replaced while sessions were still checked out; closed on last release.
+_RETIRED: list = []
+# (endpoint, fingerprint) pairs whose pool creation was refused (e.g. an
+# ssl_context the pool path does not accept). Those fall back to per-call
+# connect rather than weakening TLS; a config change retries pooling.
 _POOL_UNSUPPORTED: set = set()
+# _get_pool runs on worker threads (asyncio.to_thread); guard the dicts.
+_POOL_LOCK = threading.Lock()
+
+
+def _close_pool(pool, force: bool) -> None:
+    try:
+        pool.close(force=force)
+    except Exception as exc:  # noqa: BLE001 — teardown must not raise
+        logger.debug("closing Data Connect pool failed: %s", exc)
+
+
+def _retire_pool(pool) -> None:
+    """Close a replaced pool now if idle, else when its last session returns.
+
+    Caller holds ``_POOL_LOCK``. In-flight queries are never killed.
+    """
+    if getattr(pool, "busy", 0):
+        _RETIRED.append(pool)
+        return
+    try:
+        pool.close(force=False)
+    except Exception as exc:  # noqa: BLE001
+        # A session was checked out between the busy check and close() (the
+        # session is taken outside the lock). Keep the pool tracked so the
+        # last release (or shutdown) closes it, instead of leaking it.
+        logger.debug("Data Connect pool busy at retirement (%s); closing on release.", exc)
+        _RETIRED.append(pool)
 
 
 def close_all_pools() -> None:
     """Close every Data Connect pool (shutdown / test teardown)."""
-    for key, pool in list(_POOLS.items()):
-        try:
-            pool.close(force=True)
-        except Exception:  # noqa: BLE001 — teardown must not raise
-            pass
-        _POOLS.pop(key, None)
+    with _POOL_LOCK:
+        pools = [p for _fp, p in _POOLS.values()] + list(_RETIRED)
+        _POOLS.clear()
+        _RETIRED.clear()
+        _POOL_UNSUPPORTED.clear()
+    for pool in pools:
+        _close_pool(pool, force=True)
+
+
+def _maybe_close_retired(pool) -> None:
+    """Close a retired pool once its last checked-out session is back."""
+    with _POOL_LOCK:
+        if pool in _RETIRED and not getattr(pool, "busy", 0):
+            _RETIRED.remove(pool)
+        else:
+            return
+    _close_pool(pool, force=False)
 
 
 def _quote_ident(name: str) -> str:
@@ -390,7 +440,7 @@ class ISEDataConnectClient:
         self.acquire_wait_s = float(acquire_wait_s or 0.0)
         self.query_timeout_s = int(query_timeout_s or 0)
         self._conn = None
-        self._pooled = False
+        self._pool = None  # the pool self._conn came from (None = direct)
 
     def _dsn(self) -> str:
         return (
@@ -446,7 +496,19 @@ class ISEDataConnectClient:
         return ctx
 
     def _pool_key(self) -> str:
+        """Endpoint identity (no secrets) — used in logs and as the pool slot."""
         return f"{self.user}@{self.host}:{self.port}/{self.sid}:{self.mode}"
+
+    def _pool_fingerprint(self) -> str:
+        """Keyed digest of every setting a pooled session is built from (D1)."""
+        pem = os.path.join(self.wallet_path, "ewallet.pem") if self.wallet_path else ""
+        return fingerprint(
+            self.password, self.verify_ssl, self.os_trust,
+            self.cert_path, file_identity(self.cert_path),
+            self.wallet_path, file_identity(pem),
+            file_identity(os.path.join(self.wallet_path, "cwallet.sso")) if self.wallet_path else None,
+            self.max_sessions, self.acquire_wait_s, self.oracle_client_lib,
+        )
 
     def _get_pool(self):
         """Return a session pool for this endpoint, or ``None`` to connect directly.
@@ -465,11 +527,23 @@ class ISEDataConnectClient:
         if self.max_sessions <= 0:
             return None
         key = self._pool_key()
-        if key in _POOL_UNSUPPORTED:
-            return None
-        pool = _POOLS.get(key)
-        if pool is not None:
-            return pool
+        fp = self._pool_fingerprint()
+        with _POOL_LOCK:
+            if (key, fp) in _POOL_UNSUPPORTED:
+                return None
+            cached = _POOLS.get(key)
+            if cached is not None:
+                if cached[0] == fp:
+                    return cached[1]
+                # Settings changed: never hand out a session built with the old
+                # password / TLS context. Retire the old pool.
+                _POOLS.pop(key, None)
+                _retire_pool(cached[1])
+                logger.info("Data Connect settings for %s changed; replacing its session pool.", key)
+            return self._create_pool(key, fp)
+
+    def _create_pool(self, key: str, fp: str):
+        """Build and register a pool (caller holds ``_POOL_LOCK``)."""
         import oracledb
 
         try:
@@ -486,13 +560,13 @@ class ISEDataConnectClient:
                 **kwargs,
             )
         except Exception as exc:  # noqa: BLE001 — any pool refusal falls back safely
-            _POOL_UNSUPPORTED.add(key)
+            _POOL_UNSUPPORTED.add((key, fp))
             logger.warning(
                 "Data Connect session pooling unavailable for %s (%s: %s); falling back to "
                 "per-call connections. Concurrency is still bounded by the MCP limiter.",
                 key, type(exc).__name__, exc)
             return None
-        _POOLS[key] = pool
+        _POOLS[key] = (fp, pool)
         return pool
 
     def _connect_kwargs(self) -> dict:
@@ -562,10 +636,10 @@ class ISEDataConnectClient:
             pool = self._get_pool()
             if pool is not None:
                 self._conn = pool.acquire()
-                self._pooled = True
+                self._pool = pool
             else:
                 self._conn = self._connect()
-                self._pooled = False
+                self._pool = None
             if self.query_timeout_s > 0:
                 try:
                     # Bounds a single round trip. On expiry the driver sends an
@@ -622,15 +696,14 @@ class ISEDataConnectClient:
         """Return the connection to the pool, or close it when unpooled."""
         if self._conn is not None:
             try:
-                if self._pooled:
-                    pool = _POOLS.get(self._pool_key())
-                    if pool is not None:
-                        pool.release(self._conn)
-                    else:  # pragma: no cover — pool disappeared under us
-                        self._conn.close()
+                if self._pool is not None:
+                    # Release to the pool the session CAME from, even if that
+                    # pool has since been retired by a settings change.
+                    self._pool.release(self._conn)
+                    _maybe_close_retired(self._pool)
                 else:
                     self._conn.close()
             except Exception:  # noqa: BLE001
                 pass
             self._conn = None
-            self._pooled = False
+            self._pool = None

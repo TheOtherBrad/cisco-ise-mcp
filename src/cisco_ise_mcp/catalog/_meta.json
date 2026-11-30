@@ -1,6 +1,6 @@
 {
   "ise_version": "3.4",
-  "generated_utc": "2026-06-26T20:51:29Z",
+  "generated_utc": "2026-11-30T14:52:15Z",
   "sources": {
     "ers": "iseapi_yaml/ers/ERS_APIs.yaml (via links.yaml)",
     "openapi": "iseapi_yaml/openapi/*.yaml (via links.yaml)",
@@ -16,7 +16,7 @@
   "sha256": {
     "ers_resources.json": "fd77c3c7bea630ea371587fee446d3f8b5ced888da38da6e71455b40f40a3d75",
     "dataconnect_views.json": "bd5a66b7847aafb52cc547168404fdcb18b116581b99577a6aeca95457394174",
-    "openapi_endpoints.json": "fb161597114b7267b3a835aa479469cac74866baa012d66fe9bcce8b9961dbff",
-    "monitoring_endpoints.json": "2ee95d5e50da7185d8fcdc0b9f3a62ce837948d46baeb733e48de7fb3b9a2ac9"
+    "openapi_endpoints.json": "734da1c0d72afc5b986ff847a4b1b4829f273113f3d4b5642e120b0aca81d567",
+    "monitoring_endpoints.json": "7597688bca617f11751e6ed9bd3e68cf9d0d4a1dc1b24802ab1cc765fd56c148"
   }
 }

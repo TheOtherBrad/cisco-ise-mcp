@@ -25,7 +25,7 @@ from urllib.parse import quote
 from mcp.types import Tool
 
 from cisco_ise_mcp import _mcpcompat as compat
-from cisco_ise_mcp import catalog
+from cisco_ise_mcp import catalog, clients
 from cisco_ise_mcp.config import get_config, surface_limits, with_deployment
 from cisco_ise_mcp.limits import get_limiter
 from cisco_ise_mcp.monitoring.client import ISEMonitoringClient
@@ -78,23 +78,14 @@ async def handle_monitoring_tool(name: str, arguments: dict) -> compat.ToolResul
     surface also enforces the per-deployment MAPI enable flag."""
     cfg = get_config(arguments.get("deployment"), surface="monitoring")
     limiter = get_limiter(cfg["_slug"], "monitoring", surface_limits(cfg, "monitoring"))
-    client = ISEMonitoringClient(
-        host=cfg["ise_host"],
-        port=cfg.get("ise_openapi_port", 443),
-        username=cfg["ise_username"],
-        password=cfg["ise_password"],
-        verify_ssl=cfg.get("verify_ssl", True),
-        ca_cert_path=cfg.get("ca_cert_path", ""),
-        max_connections=limiter.policy.max_concurrent,
-    )
-    try:
-        # MnT queries are the expensive legacy path, so this surface gets the
-        # smallest concurrency budget of the four.
+    # MnT queries are the expensive legacy path, so this surface gets the
+    # smallest concurrency budget of the four.
+    async with clients.admin_lease(cfg, "monitoring", ISEMonitoringClient,
+                                   cfg.get("ise_openapi_port", 443),
+                                   limiter.policy.max_concurrent) as client:
         async with limiter.slot():
             result = await _dispatch(client, name, arguments)
-        return compat.text_result(result)
-    finally:
-        await client.close()
+    return compat.text_result(result)
 
 
 def _resolve(name: str, arguments: dict) -> tuple[str, str, Optional[dict]]:

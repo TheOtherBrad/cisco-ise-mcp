@@ -340,7 +340,7 @@
     "path": "/api/v1/policy/network-access/policy-set/global-exception",
     "params": [],
     "body": false,
-    "desc": "Network Access - Get global execption rules.",
+    "desc": "Network Access - Get global exception rules.",
     "category": "Policy: Network Access"
   },
   {
@@ -617,7 +617,7 @@
     "path": "/api/v1/license/system/eval-license",
     "params": [],
     "body": false,
-    "desc": "License - registration information",
+    "desc": "License - evaluation license status and remaining days.",
     "category": "Licensing"
   },
   {

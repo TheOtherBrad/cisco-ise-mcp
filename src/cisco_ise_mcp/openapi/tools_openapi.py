@@ -27,7 +27,7 @@ import httpx
 from mcp.types import Tool
 
 from cisco_ise_mcp import _mcpcompat as compat
-from cisco_ise_mcp import catalog
+from cisco_ise_mcp import catalog, clients
 from cisco_ise_mcp.config import get_config, surface_limits, with_deployment
 from cisco_ise_mcp.limits import get_limiter
 
@@ -146,23 +146,14 @@ async def handle_openapi_tool(name: str, arguments: dict) -> compat.ToolResult:
     """Dispatch an Open API tool call via catalog lookup."""
     cfg = get_config(arguments.get("deployment"), surface="openapi")
     limiter = get_limiter(cfg["_slug"], "openapi", surface_limits(cfg, "openapi"))
-    client = ISEOpenAPIClient(
-        host=cfg["ise_host"],
-        port=cfg.get("ise_openapi_port", 443),
-        username=cfg["ise_username"],
-        password=cfg["ise_password"],
-        verify_ssl=cfg.get("verify_ssl", True),
-        ca_cert_path=cfg.get("ca_cert_path", ""),
-        max_connections=limiter.policy.max_concurrent,
-    )
-    try:
-        # Cisco documents ~150 concurrent Open API connections per deployment,
-        # shared with every other client — this server takes a small slice.
+    # Cisco documents ~150 concurrent Open API connections per deployment,
+    # shared with every other client — this server takes a small slice.
+    async with clients.admin_lease(cfg, "openapi", ISEOpenAPIClient,
+                                   cfg.get("ise_openapi_port", 443),
+                                   limiter.policy.max_concurrent) as client:
         async with limiter.slot():
             result = await _dispatch_openapi(client, name, arguments)
-        return compat.text_result(result)
-    finally:
-        await client.close()
+    return compat.text_result(result)
 
 
 def _resolve(name: str, arguments: dict) -> tuple[str, str, Optional[dict], Optional[dict]]:

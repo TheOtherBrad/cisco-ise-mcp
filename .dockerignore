@@ -1,0 +1,18 @@
+# Only pyproject.toml, uv.lock, README.md, LICENSE and src/ are needed.
+# Keep secrets, local state and large inputs out of the build context.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+src/**/__pycache__
+src/**/*.pyc
+src/*.egg-info
+**/.env*
+**/deployments.json
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.sso

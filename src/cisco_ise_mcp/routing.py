@@ -173,6 +173,31 @@ def _overlap_surface(q: str) -> tuple[str, list[str]] | None:
     return None
 
 
+def _dc_suggestions(views: list[str]) -> tuple[list[str], list[dict]]:
+    """Tool names for matched Data Connect views — only tools that exist (D2).
+
+    Only the most-used views have a typed ``ise_dc_view_<view>`` tool; every
+    other view is reached through ``ise_dc_view`` with ``view=<name>``, which
+    is returned as a ready-to-use call in ``suggested_calls``.
+    """
+    if not views:
+        return ["ise_dc_list_views", "ise_dc_view"], []
+    from cisco_ise_mcp.dataconnect.tools import list_dataconnect_tools  # lazy: no cycle
+    typed = {t.name for t in list_dataconnect_tools()}
+    tools: list[str] = []
+    calls: list[dict] = []
+    for v in views:
+        name = f"ise_dc_view_{v}"
+        if name in typed:
+            tools.append(name)
+        else:
+            calls.append({"tool": "ise_dc_view", "arguments": {"view": v}})
+    if calls:
+        # Keep a slot for the generic tool the suggested_calls refer to.
+        tools = tools[:5] + ["ise_dc_view"]
+    return tools, calls[:6]
+
+
 def recommend(query: str) -> dict:
     """Heuristically recommend an API surface + concrete tools for a request.
 
@@ -217,10 +242,11 @@ def recommend(query: str) -> dict:
 
     # 3. Reporting / historical / aggregate read → Data Connect (sole capable surface).
     if is_reporting:
-        tools = [f"ise_dc_view_{v}" for v in matched_views] or ["ise_dc_list_views", "ise_dc_view"]
+        tools, calls = _dc_suggestions(matched_views)
         fallback = _ordered("data_connect", "monitoring") if "session" in q else ["data_connect"]
+        extra = {"suggested_calls": calls} if calls else {}
         return {**base, "primary_surface": "data_connect", "matched_views": matched_views,
-                "fallback_order": fallback, "suggested_tools": tools[:6],
+                "fallback_order": fallback, "suggested_tools": tools[:6], **extra,
                 "notes": "Reporting/historical/aggregate request → Data Connect (no higher surface exposes "
                          "this data). If a needed view is missing, fall back to ERS/Open API."}
 

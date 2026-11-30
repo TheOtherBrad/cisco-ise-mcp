@@ -57,7 +57,9 @@ def get_ers_resources() -> dict:
     return data
 
 
-@lru_cache(maxsize=1)
+# maxsize=2: callers alternate include_internal=True/False; with 1 slot they
+# evicted each other and re-parsed the 160 KB catalog every time (P6).
+@lru_cache(maxsize=2)
 def get_dc_views(include_internal: bool = False) -> dict:
     """Data Connect views keyed by lowercase view name. Internal views excluded by default."""
     data = _load(_DC_FILE)

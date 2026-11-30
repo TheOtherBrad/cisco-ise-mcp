@@ -84,3 +84,10 @@ tool results additionally carry a machine-readable `structuredContent` payload;
 
 
 Full setup (Windows / macOS / Linux), credential security, Data Connect certificates, adding multiple deployments, connecting Claude Desktop / Hermes / other MCP clients, the tool list, and troubleshooting are in **[USER_GUIDE.md](docs/USER_GUIDE.md)**. Recent changes are listed in **[CHANGELOG.md](docs/CHANGELOG.md)**.
+
+## Acknowledgements
+
+This MCP server was built with help from two agent skills:
+
+- **[Project CodeGuard](https://project-codeguard.org/)**: secure-by-default coding rules, used to write and review the code (credential handling, TLS and certificate checks, input validation, container hardening).
+- **[Context7](https://context7.com/)**: current documentation for the libraries and SDKs this server uses.

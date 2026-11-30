@@ -4,6 +4,43 @@ Each entry lists the date the changes were implemented, followed by one numbered
 item per modification. Entries marked **BREAKING CHANGE** alter existing
 behaviour and explain what stops working, why, and how to adapt.
 
+## 2026/11/30 — v1.1.1 (megaoptimization Phase 0: fixes and speed-ups)
+
+No tool names, schemas or results change. Measured against the lab ISE (same host, back-to-back runs).
+
+1. **Security fix (D1)** — Data Connect session pools are now keyed by a fingerprint of the password, `verify_ssl`, `os_trust`, the pinned cert or wallet (path and file identity) and the pool size, not just `user@host:port/sid`. Previously, turning `dataconnect_verify_ssl` back on kept using the existing pool, with its unverified (`CERT_NONE`) TLS context, until the server restarted, and a password rotation failed until restart. A settings change now retires the old pool (closed once its in-flight sessions return) and the next query builds a new one. Lab check: a `verify_ssl` flip and a dummy password rotation each produced a new pool.
+2. `ise_route` no longer suggests Data Connect tools that do not exist (D2). Only 23 views have a typed `ise_dc_view_<view>` tool; for the other matched views (14 non-existent names before, such as `ise_dc_view_failure_code_cause`) it now suggests `ise_dc_view` and returns ready-to-use calls in a new `suggested_calls` list (`{"tool": "ise_dc_view", "arguments": {"view": …}}`).
+3. Catalog descriptions corrected (D3), through curated overrides in `scripts/refresh_catalog.py` so a catalog refresh keeps them: `ise_mnt_coa_reauth` and `ise_mnt_coa_disconnect` said "Get CoA … status" although they send a CoA (they are destructive); `ise_mnt_posture_session_count` reused the active-session text; `ise_openapi_license_eval_get` reused the registration text; "execption" typo in `ise_openapi_radius_global_exception_list`.
+4. HTTP clients (ERS, Open API, Monitoring) are reused between calls (P1) instead of being built, and doing a new TCP + TLS handshake, on every call. A cached client is reused only while host, port, username, password, `verify_ssl`, `ca_cert_path` and the CA file itself (mtime, inode, size) are unchanged; the cache key is an HMAC with a random per-process key, so it reveals nothing about the password. Any registry change, `set-credential`, or an HTTP 401 from ISE drops the cached client. `trust_env=False` and the TLS 1.2 minimum are unchanged.
+
+   Measured on an internal lab ISE (single node, pinned CA, TLS verification on). Each figure is the median of calls 2–N on one event loop, as the stdio server runs. v1.1.0 and v1.1.1 were run back to back, and ISE load varied by about 2× between runs, so ranges are shown.
+
+   | Tool | v1.1.0 median | v1.1.1 median |
+   |---|---|---|
+   | `ise_openapi_deployment_node_list` (Open API) | 284–455 ms | 17–44 ms |
+   | `ise_mnt_active_session_count` (MnT) | 250–502 ms | 20–51 ms |
+   | `ise_mnt_posture_session_count` (MnT) | 220–476 ms | 20–42 ms |
+   | `ise_ers_list_networkdevice` (ERS) | 322–620 ms | 74–201 ms |
+   | `ise_dc_view_radius_authentication_summary` (Data Connect) | 10–12 ms | 4–9 ms |
+
+   The first call to each surface still pays one TCP + TLS handshake. Data Connect was already pooled in v1.1.0, so its gain is small. Your numbers depend on network latency to ISE and on ISE load.
+5. The server now closes cached HTTP clients and Data Connect pools on shutdown (P11). Previously Oracle sessions on the MnT node were left to time out.
+6. TLS contexts for admin connections are cached by CA file identity (P2). Editing or replacing the CA file builds a new context; a missing or invalid CA file still fails with the same error on every call.
+7. Passwords read from the OS keyring are cached in memory for 60 seconds (P3), saving 5–30 ms of Keychain access per call. Only found values are cached; a cleared or newly stored password is seen at once after `set-credential`, a registry change, or a 401. Environment-variable and `*_FILE` secrets are never cached. New setting `CISCO_ISE_MCP_SECRET_CACHE_TTL` (seconds, 0 disables, maximum 3600).
+8. Resolving a deployment reads `deployments.json` once per call instead of twice (P4).
+9. Argument validators are built at server start-up (P5). The first tool call no longer loads `jsonschema` (v2 SDK: 37–48 → 2 ms).
+10. The Data Connect view catalog keeps both its internal and public variants cached (P6) instead of re-parsing 160 KB of JSON whenever callers alternated.
+11. `ise_test_deployment` resolves the configuration once and runs the ERS and Data Connect probes in parallel (P9). Exception: when either host ends in `.local` the probes still run one after the other, because two simultaneous mDNS lookups stall one of them for about 5 seconds on macOS (measured on the lab: 0.4 → 5.2 s in parallel).
+12. A change to a deployment's `limits` block now takes effect on the next call; previously the limiter kept the old values until restart (P10).
+13. The MCP server reports its version from the installed package metadata (now 1.1.1) instead of a hard-coded string.
+14. New `Dockerfile`, `.dockerignore` and `glama.json`. The image is **read-only by default**: it holds no credentials or deployments, runs as a non-root user, pins its base images by digest and installs exactly what `uv.lock` specifies. Write tools are enabled only with `--build-arg ISE_MCP_ALLOW_DESTRUCTIVE=1` at build time or `-e CISCO_ISE_MCP_ALLOW_DESTRUCTIVE=1` at run time. `glama.json` names the maintainer for the Glama listing.
+15. Fixes from an independent security review of this release, before it shipped:
+    - a failed client rebuild (for example a broken CA file) could leave a closed client cached, so calls kept failing after the setting was reverted;
+    - the keyring cache key now includes the identity of `deployments.json`, so a deployment removed and re-added with a different host by the CLI (another process) is never sent the old host's password, and `set-credential` clears the cache after the keyring write as well;
+    - a Data Connect pool that is still in use when it is replaced is now always closed later, instead of leaking.
+16. Tests: 246 new tests (666 in total, on both SDK majors), covering the items above.
+17. `README.md` has a new Acknowledgements section crediting the Project CodeGuard and Context7 agent skills used to build this server.
+
 ## 2026/11/22 — v1.1.0 (security & token optimization)
 
 1. **BREAKING CHANGE** — Tool arguments are now validated against each tool's input schema before anything runs, on both MCP SDK majors (the 2.x low-level server never validated them). Wrong types, missing required fields, and values outside an `enum` now return `{"error": "invalid_arguments", "details": [...]}` instead of being passed through. The reply names the failing field and rule but never echoes the value. A numeric `deployment` selector (`1`) is still accepted. Set `CISCO_ISE_MCP_VALIDATE_ARGS=0` to restore the old pass-through behaviour.

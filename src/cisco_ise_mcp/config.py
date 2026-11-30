@@ -33,6 +33,8 @@ import re
 import ssl
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -53,8 +55,42 @@ def _harden(ctx: ssl.SSLContext) -> ssl.SSLContext:
     return ctx
 
 
+# P2 (v1.1.1): building an SSLContext and loading a CA bundle costs ~4 ms, and
+# every API client used to do it on every call. Contexts are cached by the CA
+# file's identity (path, mtime, inode, size): editing or replacing the PEM
+# builds a new context. The file checks below still run on every call, so a
+# CA file that was deleted or broken still raises ConfigError.
+_TLS_CTX_CACHE: dict = {}
+_TLS_CTX_LOCK = threading.Lock()
+_TLS_CTX_MAX = 16
+
+
+def _cached_context(path: str, build) -> ssl.SSLContext:
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_ino, st.st_size)
+    except OSError:
+        return build()  # let build() raise the precise error
+    with _TLS_CTX_LOCK:
+        ctx = _TLS_CTX_CACHE.get(key)
+    if ctx is not None:
+        return ctx
+    ctx = build()
+    with _TLS_CTX_LOCK:
+        if len(_TLS_CTX_CACHE) >= _TLS_CTX_MAX:
+            _TLS_CTX_CACHE.clear()
+        _TLS_CTX_CACHE[key] = ctx
+    return ctx
+
+
 def admin_tls_verify(verify_ssl: bool, ca_cert_path: str = "") -> Union[bool, ssl.SSLContext]:
-    """Resolve the ``verify=`` value for the ERS/Open API/Monitoring httpx clients.
+    """NOTE: the returned context is CACHED and shared by every client with the
+    same trust anchor. Never modify it (load_cert_chain, verify flags, ...);
+    httpcore only calls set_alpn_protocols with the same value for every
+    HTTP/1.1 client. A caller that needs different settings (e.g. http2=True
+    or a client certificate) must build its own context.
+
+    Resolve the ``verify=`` value for the ERS/Open API/Monitoring httpx clients.
 
     httpx treats ``verify=True`` as "trust only the certifi bundle" — it never
     consults the OS trust store (e.g. the macOS Keychain), so a private ISE CA
@@ -80,7 +116,9 @@ def admin_tls_verify(verify_ssl: bool, ca_cert_path: str = "") -> Union[bool, ss
     path = (ca_cert_path or "").strip()
     if not path:
         import certifi
-        return _harden(ssl.create_default_context(cafile=certifi.where()))
+        bundle = certifi.where()
+        return _cached_context(
+            bundle, lambda: _harden(ssl.create_default_context(cafile=bundle)))
     if not os.path.isfile(path):
         raise ConfigError(
             f"ca_cert_path is set to {path!r} but no readable file exists there. "
@@ -89,15 +127,18 @@ def admin_tls_verify(verify_ssl: bool, ca_cert_path: str = "") -> Union[bool, ss
         )
     # Fail fast with a clear message if the file is not a usable CA bundle,
     # instead of surfacing an opaque httpx SSL error on the first request.
-    try:
-        ctx = ssl.create_default_context(cafile=path)
-    except ssl.SSLError as exc:
-        raise ConfigError(
-            f"ca_cert_path {path!r} is not a valid PEM CA bundle: {exc}. Export the "
-            "ISE root CA in Base64/PEM form (a text file beginning with "
-            "'-----BEGIN CERTIFICATE-----')."
-        ) from exc
-    return _harden(ctx)
+    def _build() -> ssl.SSLContext:
+        try:
+            ctx = ssl.create_default_context(cafile=path)
+        except ssl.SSLError as exc:
+            raise ConfigError(
+                f"ca_cert_path {path!r} is not a valid PEM CA bundle: {exc}. Export the "
+                "ISE root CA in Base64/PEM form (a text file beginning with "
+                "'-----BEGIN CERTIFICATE-----')."
+            ) from exc
+        return _harden(ctx)
+
+    return _cached_context(path, _build)
 
 # ---------------------------------------------------------------------------
 # dotenv — optional; loads a .env for env-var credential injection.
@@ -370,6 +411,11 @@ def save_registry(reg: dict) -> Path:
                 os.remove(tmp)
             except OSError:
                 pass
+    # Any registry change (add/update/remove/reslug/default) retires cached
+    # HTTP clients and keyring entries. The fingerprint already stops a stale
+    # client being reused; this closes the old sockets promptly.
+    clear_secret_cache()
+    _evict_clients(None)
     return path
 
 
@@ -391,6 +437,12 @@ def ensure_registry() -> Path:
 # ---------------------------------------------------------------------------
 # Keyring credentials (per deployment)
 # ---------------------------------------------------------------------------
+
+def _evict_clients(slug: Optional[str]) -> None:
+    """Retire cached HTTP clients for a deployment whose settings changed."""
+    from cisco_ise_mcp import clients  # lazy: clients imports nothing from here
+    clients.evict(slug)
+
 
 def _keyring_username(slug: str, key: str) -> str:
     return f"{slug}:{key}"
@@ -426,6 +478,11 @@ def set_credential(slug: str, key: str, value: str) -> None:
             f"headless Linux/containers. Inject the secret instead via the env var "
             f"{_env_var_name(slug, key)} (or {_env_var_name(slug, key)}_FILE)."
         ) from exc
+    finally:
+        # Clear AFTER the write, so a read racing the write cannot re-cache
+        # the old value.
+        clear_secret_cache(slug)
+        _evict_clients(slug)
 
 
 def _keyring_get(slug: str, key: str) -> Optional[str]:
@@ -453,6 +510,8 @@ def _keyring_get(slug: str, key: str) -> Optional[str]:
 
 def delete_credentials(slug: str) -> None:
     """Best-effort removal of a deployment's secrets from the keyring."""
+    clear_secret_cache(slug)
+    _evict_clients(slug)
     if not _KEYRING_AVAILABLE:
         return
     for key in (_CRED_ERS, _CRED_DC):
@@ -466,6 +525,68 @@ def delete_credentials(slug: str) -> None:
 # Secret resolution:  env var -> *_FILE -> keyring -> (raise | None)
 # ---------------------------------------------------------------------------
 
+# P3 (v1.1.1): a macOS Keychain read costs 5-30 ms, and it ran on every tool
+# call. Passwords found in the keyring are cached in memory for a short TTL.
+#   * Only found values are cached. "Not set" and keyring errors always go
+#     back to the keyring, so a password stored later is seen at once.
+#   * set_credential / delete_credentials, deployment update/remove and an
+#     HTTP 401 from ISE clear the entry (clear_secret_cache).
+#   * The key includes the registry path, so two config homes never share.
+#   * Env vars and *_FILE are not cached: they are cheap and must win at once.
+#   * CISCO_ISE_MCP_SECRET_CACHE_TTL sets the TTL in seconds; 0 disables it.
+_SECRET_CACHE: dict = {}
+_SECRET_CACHE_LOCK = threading.Lock()
+_SECRET_CACHE_DEFAULT_TTL = 60.0
+
+
+def _secret_cache_ttl() -> float:
+    raw = os.environ.get("CISCO_ISE_MCP_SECRET_CACHE_TTL", "").strip()
+    if not raw:
+        return _SECRET_CACHE_DEFAULT_TTL
+    try:
+        return max(0.0, min(float(raw), 3600.0))
+    except ValueError:
+        return _SECRET_CACHE_DEFAULT_TTL
+
+
+def clear_secret_cache(slug: Optional[str] = None) -> None:
+    """Forget cached keyring secrets for one deployment slug (or all)."""
+    with _SECRET_CACHE_LOCK:
+        if slug is None:
+            _SECRET_CACHE.clear()
+            return
+        for k in [k for k in _SECRET_CACHE if k[2] == slug]:
+            _SECRET_CACHE.pop(k, None)
+
+
+def _keyring_get_cached(slug: str, key: str) -> Optional[str]:
+    ttl = _secret_cache_ttl()
+    if ttl <= 0:
+        return _keyring_get(slug, key)
+    # The key carries the registry file's identity (mtime, inode, size). The
+    # CLI runs in a separate process, so its `remove` / `add` / `update` cannot
+    # clear this cache directly; any rewrite of deployments.json changes the
+    # key instead. Without this, a slug re-added with a different host could
+    # be sent the previous host's password until the TTL ran out.
+    reg_path = get_registry_path()
+    try:
+        st = os.stat(reg_path)
+        reg_id = (st.st_mtime_ns, st.st_ino, st.st_size)
+    except OSError:
+        reg_id = None
+    ck = (str(reg_path), reg_id, slug, key)
+    now = time.monotonic()
+    with _SECRET_CACHE_LOCK:
+        hit = _SECRET_CACHE.get(ck)
+        if hit is not None and hit[0] > now:
+            return hit[1]
+    val = _keyring_get(slug, key)
+    if val:
+        with _SECRET_CACHE_LOCK:
+            _SECRET_CACHE[ck] = (now + ttl, val)
+    return val
+
+
 def _resolve_secret(slug: str, key: str) -> Optional[str]:
     env = _env_var_name(slug, key)
     val = os.environ.get(env)
@@ -474,7 +595,7 @@ def _resolve_secret(slug: str, key: str) -> Optional[str]:
     file_val = _read_secret_file(os.environ.get(f"{env}_FILE", ""))
     if file_val:
         return file_val
-    return _keyring_get(slug, key)
+    return _keyring_get_cached(slug, key)
 
 
 def _credential_hint(slug: str, key: str) -> str:
@@ -560,9 +681,13 @@ def list_deployments() -> list[dict]:
     return out
 
 
-def resolve_deployment(selector: Optional[str] = None) -> str:
-    """Resolve a selector (None | number | 'Deployment N' | name | slug) to a slug."""
-    reg = load_registry()
+def resolve_deployment(selector: Optional[str] = None, reg: Optional[dict] = None) -> str:
+    """Resolve a selector (None | number | 'Deployment N' | name | slug) to a slug.
+
+    ``reg`` is an already-loaded registry (P4: avoids a second read and parse).
+    """
+    if reg is None:
+        reg = load_registry()
     deps = reg["deployments"]
     slugs = list(deps.keys())
 
@@ -618,7 +743,7 @@ def get_deployment_config(selector: Optional[str] = None, surface: Optional[str]
       * None              -> no secret is required (values may be None)
     """
     reg = load_registry()
-    slug = resolve_deployment(selector)
+    slug = resolve_deployment(selector, reg)
     dep = reg["deployments"][slug]
     name = dep.get("name", slug)
 
