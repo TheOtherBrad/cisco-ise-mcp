@@ -4,6 +4,31 @@ Each entry lists the date the changes were implemented, followed by one numbered
 item per modification. Entries marked **BREAKING CHANGE** alter existing
 behaviour and explain what stops working, why, and how to adapt.
 
+## 2026/12/07 — v1.2.0 (megaoptimization Phase 1: unified registry and a stricter destructive gate)
+
+No tool names or schemas change. One **behaviour change**: the read-only and confirmation gate now blocks more operations (item 6). `resolve()` is not used by any handler yet. Measured with `scripts/measure_context.py --base v1.1.1 --head WORKTREE`: session-start payload is unchanged in read-only mode and grows 150 B in full mode (tokens estimated at bytes ÷ 4.1; `ANTHROPIC_API_KEY` was not set).
+
+| Metric | v1.1.1 | Phase 1 | Change |
+|---|---|---|---|
+| Read-only: tools / `tools/list` | 163 / 95,800 B (~23,366 tok) | 163 / 95,800 B (~23,366 tok) | 0.0% |
+| Full CRUD: tools / `tools/list` | 203 / 132,283 B (~32,264 tok) | 203 / 132,433 B (~32,301 tok) | +0.1% (the `[DESTRUCTIVE]`/`confirm` marker on `ise_openapi_license_register`) |
+
+1. **Registry generator (1.1)**: `scripts/refresh_catalog.py` gains `build_registry()` (`--registry-only` regenerates offline). It reads the Open API, ERS and Monitoring specs and writes `catalog/registry.json`: 330 resources, 988 routes (590 Open API, 378 ERS, 20 MnT), with the 17 ERS routes that Open API displaces kept as `alternates.ers`. Output is deterministic and written atomically.
+2. **Curated overrides (1.2)**: `catalog/registry_overrides.json` holds aliases, `min_version`, destructive operations, ERS-only actions, MnT lookup/action names, sample payloads and the legacy tool map. Unknown keys or stale references fail generation. 33 POST/PUT routes are listed there as destructive beyond the legacy regexes (item 6).
+3. **Resolver (1.3)**: `catalog.get_registry()` (validated, deep-frozen) and `registry.resolve(resource, operation, api=None) -> Route`. Unknown input raises a specific `RegistryError`; nothing falls through. Not wired into any handler.
+4. **Parity tests (1.4, 1.5)**: all 203 v1.1.1 tools are classified (161 route-matched, 42 exempt with reasons); destructive parity runs in both directions, and the 24 stricter routes are pinned exactly.
+5. **Context measurement (1.6)**: `scripts/measure_context.py`, 13 sanitized response fixtures in `tests/fixtures/responses/` (recorded read-only from a lab ISE with a one-off script, then sanitized), raw numbers are written locally to `docs/metrics/` (not committed; the figures are published here). Measured session-start sizes are about 6% below the plan's 102 KB / 140 KB estimates.
+6. **Security: gate now covers operations it missed** (**BREAKING CHANGE** for anyone who called these with `ALLOW_DESTRUCTIVE=1` and no `confirm`). The destructive classification used by `server.py` now comes from the registry as well as the old regexes (any error looking it up counts as destructive). In read-only mode these are now refused. With `ALLOW_DESTRUCTIVE=1` they now need `confirm=true`:
+   - 19 Open API writes: upgrade, patch pre-checks and rollback, exim import and rollback, `trustsec/virtualnetwork/bulk/delete`, root-CA regenerate, certificate renew and bind, `deployment/promote` and `sync-node`, license register, `trustsec/coa/push`, stop-replication.
+   - **Rule: a GET on the Open API or ERS is never destructive.** Five GETs that change state (exim export posture `cancel` and `discard`, `duo-identitysync` sync and sync/cancel, ERS `acibindings/getall`) therefore stay readable in read-only mode and need no `confirm`. The registry validator and generator reject any such GET. The one exception is the long-standing MnT CoA gate (`/coa/`, a GET in the spec), which is unchanged.
+   - Deployment topology: POST and PUT on `deployment/node`, `deployment/primary`, `deployment/standalone`, `deployment/pan-ha`, `deployment/node-group` and node-group add-node and remove-node.
+   - Certificate generation and replacement: self-signed generate, CSR (including intermediate CA), PUT `system-certificate`, and ERS POST `systemcertificate`. Certificate **export is not destructive**.
+   - ERS actions: every non-GET `action:*` route (53), such as endpoint register and deregister, `ancendpoint` clear, Active Directory join and leave, `adminuser` remove and password set, `guestuser` password reset, `sgmapping` deploy. Plain ERS create, update and patch stay in the write tier (blocked in read-only, no `confirm`).
+   - Typed ERS tools are gated too: `ise_ers_get` with id `getall`, or `ise_ers_update` with id `register`.
+   - Path matching ignores case, percent-encoding, query strings, `//`, `.`, `..`, trailing dots and spaces, and treats control characters as destructive. The method is trimmed and upper-cased.
+   - Lab check (read-only mode, no HTTP request sent): `deployment/promote`, an ERS `endpoint/register` PUT and certificate self-signed generate were refused, and the 5 state-changing GETs passed the gate (their dispatch was stubbed, so nothing was sent). `ise_openapi_repo_list` and `ise_mnt_active_session_count` still work.
+   - Known limits: `ise_mnt_request` still uses its regex gate only; a new destructive POST that is neither DELETE nor in the overrides stays non-destructive until added; some ERS `action:*` routes that only read (for example Active Directory `getGroupsByDomain` and LDAP `testbind*`) are gated too because they are PUT or POST; routes such as `ipsec` enable and disable, `trusted-certificate` PUT and `pxgrid-direct/syncnow` stay in the write tier (blocked in read-only, no `confirm`).
+
 ## 2026/11/30 — v1.1.1 (megaoptimization Phase 0: fixes and speed-ups)
 
 No tool names, schemas or results change. Measured against the lab ISE (same host, back-to-back runs).

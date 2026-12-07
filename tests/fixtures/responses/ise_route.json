@@ -1,0 +1,41 @@
+{
+ "_fixture": {
+  "args": {
+   "query": "why was a user rejected at login"
+  },
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_route"
+ },
+ "response": {
+  "fallback_order": [
+   "data_connect"
+  ],
+  "matched_views": [
+   "administrator_logins",
+   "sponsor_login_and_audit"
+  ],
+  "notes": "Reporting/historical/aggregate request → Data Connect (no higher surface exposes this data). If a needed view is missing, fall back to ERS/Open API.",
+  "primary_surface": "data_connect",
+  "query": "why was a user rejected at login",
+  "rule": "Surfaces are ranked by precedence: (1) Open API (ise_openapi_*), (2) ERS (ise_ers_*), (3) Data Connect (ise_dc_*), (4) Monitor API / MnT (ise_mnt_*). When more than one surface can serve a request, use the highest-ranked one; fall back to the next only if the higher surface is unavailable, unsupported on this ISE version, disabled for the deployment, or errors. In practice: current configuration & state (network devices, endpoints, users, identity/endpoint groups, SGT/SGACL, nodes, policy sets, certificates, deployment lifecycle) → Open API or ERS; reporting / historical / aggregate / audit data that only the monitoring database exposes (RADIUS/TACACS authentication & accounting, posture, profiling, threat, guest, AUP, failures) → Data Connect; live session / CoA / failure-reason lookups with no higher equivalent → Monitor API (MnT, legacy XML). Data Connect outranks MnT, so prefer Data Connect for any reporting it can serve.",
+  "suggested_calls": [
+   {
+    "arguments": {
+     "view": "sponsor_login_and_audit"
+    },
+    "tool": "ise_dc_view"
+   }
+  ],
+  "suggested_tools": [
+   "ise_dc_view_administrator_logins",
+   "ise_dc_view"
+  ],
+  "surface_precedence": [
+   "openapi",
+   "ers",
+   "data_connect",
+   "monitoring"
+  ]
+ }
+}

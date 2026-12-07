@@ -28,6 +28,7 @@ Usage:
     python scripts/refresh_catalog.py --no-download    # rebuild from local specs only
     python scripts/refresh_catalog.py --diff-only      # report changes, write nothing
     python scripts/refresh_catalog.py --only ers,dc    # rebuild an explicit subset
+    python scripts/refresh_catalog.py --registry-only  # regenerate catalog/registry.json only
 
 Run it with uv:   uv run python scripts/refresh_catalog.py
 """
@@ -37,6 +38,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import time
@@ -705,6 +707,524 @@ def build_monitoring(spec_path: Path) -> list:
     return out
 
 
+# ───────────────────── Unified registry (catalog/registry.json) ─────────────────
+# One deterministic, offline-built registry that merges the three spec sets
+# (Open API, ERS, MnT) into logical resources with per-operation routes. See
+# plan §4.2. Hand-curated knowledge lives in registry_overrides.json and is applied
+# AFTER generation. No network, no timestamps: two runs are byte-identical.
+
+REGISTRY_FILE = "registry.json"
+OVERRIDES_FILE = "registry_overrides.json"
+REGISTRY_SCHEMA_VERSION = 1
+_API_PREFIX = "/api/v1"
+_ERS_BASE = "/ers/config"
+_HTTP_METHODS = ("get", "post", "put", "delete", "patch")
+_METHOD_ORDER = {m: i for i, m in enumerate(("GET", "POST", "PUT", "PATCH", "DELETE"))}
+
+# Mirrors server.py _DESTRUCTIVE_OPENAPI_PATH / _DESTRUCTIVE_MNT_PATH. A unit test
+# asserts these stay identical to the runtime regexes, so a regenerated registry can
+# never quietly downgrade an operation.
+_DESTRUCTIVE_OPENAPI_PATH_RE = re.compile(
+    r"/(?:hot)?patch/(?:install|rollback)\b"
+    r"|/backup-restore/.*restore\b"
+    r"|/certs/[^?#]*/import\b"
+    r"|/reset\b"
+)
+_DESTRUCTIVE_MNT_PATH_RE = re.compile(r"/coa/|/session/delete/")
+
+
+def _resolve_ref(spec: dict, node):
+    """Resolve a local ``#/...`` $ref (one level, repeated) against ``spec``."""
+    seen = 0
+    while isinstance(node, dict) and "$ref" in node and seen < 8:
+        ref = node["$ref"]
+        if not isinstance(ref, str) or not ref.startswith("#/"):
+            return {}
+        cur = spec
+        for part in ref[2:].split("/"):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        node = cur
+        seen += 1
+    return node if isinstance(node, dict) else {}
+
+
+def _query_params(spec: dict, path_item: dict, op: dict) -> list[str]:
+    """Declared query-parameter names (path-level + op-level), declared order."""
+    names: list[str] = []
+    for src in (path_item.get("parameters") or [], op.get("parameters") or []):
+        for p in src:
+            p = _resolve_ref(spec, p)
+            if p.get("in") == "query" and isinstance(p.get("name"), str):
+                if p["name"] not in names:
+                    names.append(p["name"])
+    return names
+
+
+def _norm_spec_path(raw: str, prefix: str = "") -> str:
+    """Slash-prefixed, no trailing slash, with ``prefix`` prepended when absent
+    (deployment.yaml / 5G / upgrade omit the /api/v1 prefix)."""
+    p = "/" + str(raw).strip().strip("/")
+    if prefix and not (p == prefix or p.startswith(prefix + "/")):
+        p = prefix + p
+    return p
+
+
+def _is_ph(seg: str) -> bool:
+    return seg.startswith("{") and seg.endswith("}")
+
+
+def _op_summary(op: dict) -> str:
+    return (op.get("summary") or "").strip()
+
+
+def _read_spec_ops(spec_path: Path, prefix: str) -> list[dict]:
+    """Flatten a spec into [{method, path, query, summary}] with normalized paths."""
+    spec = _load_yaml(spec_path)
+    out: list[dict] = []
+    for raw, item in (spec.get("paths") or {}).items():
+        if not isinstance(item, dict):
+            continue
+        path = _norm_spec_path(raw, prefix)
+        for m in _HTTP_METHODS:
+            op = item.get(m)
+            if isinstance(op, dict):
+                out.append({"method": m.upper(), "path": path,
+                            "query": _query_params(spec, item, op),
+                            "summary": _op_summary(op)})
+    return out
+
+
+def _snake(seg: str) -> str:
+    """camelCase / kebab-case path segment -> snake_case (lower)."""
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", seg.replace("CoA", "Coa"))
+    return re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_").lower()
+
+
+def _static_key(path: str) -> str:
+    """Resource key candidate: static segments (placeholders dropped, api/vN
+    prefix dropped) joined with '_'."""
+    segs = [s for s in path.strip("/").split("/") if s and not _is_ph(s)]
+    while segs and (segs[0].lower() == "api" or re.fullmatch(r"v\d+", segs[0].lower())):
+        segs = segs[1:]
+    return "_".join(_snake(s) for s in segs)
+
+
+def _add_route(res: dict, name: str, route: dict) -> None:
+    """Insert ``route`` under ``name``; on a name clash keep the first and store
+    the later one under ``name@<path>`` so no operation is ever dropped."""
+    routes = res["routes"]
+    if name in routes:
+        name = f"{name}@{route['path']}" if route["path"] != routes[name]["path"] \
+            else f"{name}@{route['method'].lower()}"
+        if name in routes:
+            return
+    routes[name] = route
+
+
+def _sorted_ops(ops: list[dict]) -> list[dict]:
+    return sorted(ops, key=lambda o: (o["path"], _METHOD_ORDER[o["method"]]))
+
+
+def _openapi_resources(openapi_dir: Path) -> dict:
+    """Group every Open API operation into a resource keyed by static path."""
+    ops: list[dict] = []
+    seen: set = set()
+    for spec_file in sorted(openapi_dir.glob("*.yaml"), key=lambda f: f.name.lower()):
+        for o in _read_spec_ops(spec_file, _API_PREFIX):
+            k = (o["method"], o["path"])
+            if k in seen:
+                continue  # duplicate across spec files: first (sorted) wins
+            seen.add(k)
+            o["spec"] = spec_file.name
+            ops.append(o)
+    ops = _sorted_ops(ops)
+    paths = {o["path"] for o in ops}
+    by_path: dict[str, list[dict]] = {}
+    for o in ops:
+        by_path.setdefault(o["path"], []).append(o)
+    sks = {_static_key(p) for p in paths}
+    has_item = {_static_key(p) for p in paths if _is_ph(p.rsplit("/", 1)[-1])}
+
+    resources: dict[str, dict] = {}
+    for path in sorted(paths):
+        pops = by_path[path]
+        last = path.rsplit("/", 1)[-1]
+        last_ph = _is_ph(last)
+        sk = _static_key(path)
+        parent = path.rsplit("/", 1)[0]
+        psk = _static_key(parent) if parent.count("/") >= 1 else ""
+        methods = {o["method"] for o in pops}
+        has_children = any(q.startswith(path + "/") for q in paths)
+        fold = (not last_ph and psk and psk != sk and psk in sks and not has_children
+                and methods <= {"POST", "PUT"})
+        key = psk if fold else sk
+        res = resources.setdefault(key, {"routes": {}, "_specs": set()})
+        for o in pops:
+            res["_specs"].add(o["spec"])
+            route = {"api": "openapi", "method": o["method"], "path": path, "query": o["query"]}
+            m = o["method"]
+            if fold:
+                name = "action:" + _snake(last)
+                if len(methods) > 1:
+                    name += ":" + m.lower()
+            elif last_ph:
+                name = {"GET": "get", "PUT": "update", "DELETE": "delete",
+                        "PATCH": "patch", "POST": "action:post"}[m]
+            else:
+                singleton = sk not in has_item
+                suffix = "" if singleton else "_collection"
+                name = {"GET": "list", "POST": "create",
+                        "PUT": "update" + suffix, "DELETE": "delete" + suffix,
+                        "PATCH": "patch" + suffix}[m]
+            _add_route(res, name, route)
+    return resources
+
+
+def _ers_resources(spec_path: Path) -> dict:
+    """Every ERS operation, keyed by first path segment (same keys as build_ers)."""
+    resources: dict[str, dict] = {}
+    for o in _sorted_ops(_read_spec_ops(spec_path, "")):
+        parts = [p for p in o["path"].strip("/").split("/") if p]
+        seg, rest = parts[0], parts[1:]
+        res = resources.setdefault(seg, {"routes": {}, "_specs": {"ERS_APIs.yaml"}})
+        route = {"api": "ers", "method": o["method"],
+                 "path": f"{_ERS_BASE}{o['path']}", "query": o["query"]}
+        m = o["method"]
+        if not rest:
+            name = {"GET": "list", "POST": "create", "PUT": "update_collection",
+                    "DELETE": "delete_collection", "PATCH": "patch_collection"}[m]
+        elif len(rest) == 1 and _is_ph(rest[0]):
+            name = {"GET": "get", "PUT": "update", "DELETE": "delete",
+                    "PATCH": "patch", "POST": "action:post"}[m]
+        elif len(rest) == 2 and rest[0] == "name" and _is_ph(rest[1]):
+            name = "get_by_name" if m == "GET" else "action:name:" + m.lower()
+        else:
+            name = "action:" + "/".join(_snake(x) for x in rest if not _is_ph(x))
+            # same action name reachable with several methods/paths: keep distinct
+            if name in res["routes"]:
+                name += ":" + m.lower()
+        _add_route(res, name, route)
+    return resources
+
+
+def _mnt_ops(spec_path: Path) -> list[dict]:
+    """MnT operations with the /admin/API/mnt base prefixed."""
+    out = []
+    for o in _sorted_ops(_read_spec_ops(spec_path, "")):
+        out.append({"api": "mnt", "method": o["method"],
+                    "path": f"{_MNT_BASE}{o['path']}", "query": o["query"]})
+    return out
+
+
+_SYSTEM_SPECS = frozenset({
+    "BackupRestore.yaml", "certificates.yaml", "deployment.yaml", "patch-hot-patch.yaml",
+    "licensing.yaml", "task-service.yaml", "upgrade.yaml", "System-Settings.yaml",
+    "lsd-settings.yaml", "exim.yaml", "Repository.yaml", "data-connect.yaml",
+    "endpoint-replication.yaml", "ipsec.yaml",
+})
+_POLICY_RE = re.compile(r"^(?:policy_)?(network_access|device_admin)_(.+)$")
+
+
+_OVERRIDE_KEYS = frozenset({
+    "_comment", "_known_runtime_gaps", "schema_version", "renames", "aliases", "families",
+    "min_version", "route_renames", "ers_only_actions", "mnt_routes", "system_operations",
+    "destructive_operations", "report_redirects", "sample_payloads", "destructive_ops",
+    "legacy_tools", "destructive_unsafe_writes",
+})
+
+
+def _load_overrides(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    with path.open("r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name}: top level must be an object")
+    unknown = sorted(set(data) - _OVERRIDE_KEYS)
+    if unknown:
+        raise ValueError(f"{path.name}: unknown top-level key(s): {', '.join(unknown)}")
+    return data
+
+
+def _is_destructive_route(api: str, route: dict, op: str = "") -> bool:
+    """Destructive classification of one route (server derives its gate from it).
+
+    ``op`` is the registry operation name. ERS "action:*" routes with a non-GET
+    method are destructive (they can change ISE state); ``action:name:<verb>``
+    (update/patch/delete addressed by name) are ordinary CRUD and are not.
+    Everything else follows the method/path regexes; further routes are pinned
+    in the overrides (destructive_unsafe_writes).
+    An Open API / ERS GET is NEVER destructive (owner ruling); the only GET
+    exception is the legacy MnT CoA gate.
+    """
+    from urllib.parse import unquote
+    method = route["method"].upper()
+    p = unquote(route["path"]).strip().lower()
+    if api == "mnt":
+        return method == "DELETE" or bool(_DESTRUCTIVE_MNT_PATH_RE.search(p))
+    if method == "DELETE":
+        return True
+    if api == "ers" and method != "GET" and op.startswith("action:") \
+            and not op.startswith("action:name:"):
+        return True
+    return method != "GET" and api == "openapi" and bool(_DESTRUCTIVE_OPENAPI_PATH_RE.search(p))
+
+
+def _rename_keys(resources: dict, renames: dict, ers: bool) -> dict:
+    """Apply ``renames`` (auto key -> canonical key); colliding keys are merged."""
+    out: dict[str, dict] = {}
+    for key in sorted(resources):
+        res = resources[key]
+        if ers:
+            res["_ers_seg"] = key
+        target = renames.get(key, key)
+        if target in out:
+            for n, r in res["routes"].items():
+                _add_route(out[target], n, r)
+            out[target]["_specs"] |= res["_specs"]
+        else:
+            out[target] = res
+    return out
+
+
+def _merge_resource(key: str, oa: dict | None, ers: dict | None, ers_only: set) -> dict:
+    """Per-operation precedence: Open API > ERS, except pinned ERS-only routes."""
+    routes: dict[str, dict] = {}
+    alternates: dict[str, dict] = {}
+    o_routes = (oa or {}).get("routes", {})
+    e_routes = (ers or {}).get("routes", {})
+    for name in sorted(set(o_routes) | set(e_routes)):
+        o, e = o_routes.get(name), e_routes.get(name)
+        if o and e:
+            win, lose = (e, o) if name in ers_only else (o, e)
+            routes[name] = win
+            alternates.setdefault(lose["api"], {})[name] = lose
+        else:
+            routes[name] = o or e
+    out: dict = {"routes": routes}
+    if alternates:
+        out["alternates"] = alternates
+    if ers:
+        out["fallback"] = {"api": "ers", "path": f"{_ERS_BASE}/{ers['_ers_seg']}"}
+    specs = set((oa or {}).get("_specs", set())) if oa else set()
+    if oa:
+        out["family"] = ("policy" if "policy.yaml" in specs
+                         else "system" if specs & _SYSTEM_SPECS else "config")
+    else:
+        out["family"] = "config"
+    return out
+
+
+def _rename_routes(key: str, res: dict, mapping: dict | None) -> None:
+    """Rename routes simultaneously (so names can be swapped). Validated."""
+    if not mapping:
+        return
+    for old in mapping:
+        if old not in res["routes"]:
+            raise ValueError(f"overrides[route_renames]: {key} has no route '{old}'")
+    new_routes = {mapping.get(n, n): r for n, r in res["routes"].items()}
+    if len(new_routes) != len(res["routes"]):
+        raise ValueError(f"overrides[route_renames]: {key} rename causes a collision")
+    res["routes"] = new_routes
+    for alt in (res.get("alternates") or {}).values():
+        for old, new in mapping.items():
+            if old in alt:
+                alt[new] = alt.pop(old)
+
+
+def _find_route(resources: dict, method: str, path: str):
+    """Locate (resource, route_name, route) for an exact (method, path), any api."""
+    for key in sorted(resources):
+        for name in sorted(resources[key]["routes"]):
+            r = resources[key]["routes"][name]
+            if r["method"] == method and r["path"] == path:
+                return key, name, r
+    return None
+
+
+def _apply_overrides(reg: dict, ov: dict) -> None:
+    """Apply registry_overrides.json AFTER generation. Every reference is
+    validated: a stale override is an error, never silently ignored."""
+    res = reg["resources"]
+
+    def need(key: str, where: str) -> dict:
+        if key not in res:
+            raise ValueError(f"overrides[{where}]: unknown resource '{key}'")
+        return res[key]
+
+    for alias, target in sorted((ov.get("aliases") or {}).items()):
+        need(target, f"aliases.{alias}")
+        if alias in res:
+            raise ValueError(f"overrides[aliases]: alias '{alias}' shadows a resource")
+        reg["aliases"][alias] = target
+    for key, fam in sorted((ov.get("families") or {}).items()):
+        need(key, "families")["family"] = fam
+    for key, label in sorted((ov.get("labels") or {}).items()):
+        need(key, "labels")["label"] = label
+    for key, ver in sorted((ov.get("min_version") or {}).items()):
+        need(key, "min_version")["min_version"] = dict(sorted(ver.items()))
+    for key, names in sorted((ov.get("destructive_ops") or {}).items()):
+        r = need(key, "destructive_ops")
+        for n in names:
+            if n not in r["routes"]:
+                raise ValueError(f"overrides[destructive_ops]: {key} has no route '{n}'")
+        r["destructive_ops"] = sorted(set(r["destructive_ops"]) | set(names))
+    for key, payloads in sorted((ov.get("sample_payloads") or {}).items()):
+        r = need(key, "sample_payloads")
+        for n in payloads:
+            if n not in r["routes"]:
+                raise ValueError(f"overrides[sample_payloads]: {key} has no route '{n}'")
+        r["sample_payloads"] = {n: payloads[n] for n in sorted(payloads)}
+    reg["report_redirects"] = dict(sorted((ov.get("report_redirects") or {}).items()))
+    for name, view in reg["report_redirects"].items():
+        if view not in reg["reports"]["views"]:
+            raise ValueError(f"overrides[report_redirects]: unknown view '{view}'")
+        api_part, _, route_name = name.partition(":")
+        if api_part != "mnt" or route_name not in res["session"]["routes"]:
+            raise ValueError(f"overrides[report_redirects]: '{name}' must be mnt:<session route>")
+
+
+def build_registry(overrides_path: Path | None = None) -> dict:
+    """Build the unified registry (plan section 4.2) from the LOCAL specs.
+
+    Offline and deterministic: no network, no timestamps, sorted keys. Order of
+    work: parse specs -> rename (overrides) -> merge with per-operation precedence
+    (Open API > ERS; sessions = MnT; reports = Data Connect) -> classify
+    destructive operations -> apply the remaining overrides.
+    """
+    ov = _load_overrides(overrides_path or (CATALOG_DIR / OVERRIDES_FILE))
+    renames = ov.get("renames") or {}
+    oa = _rename_keys(_openapi_resources(OPENAPI_DIR), renames, ers=False)
+    ers = _rename_keys(_ers_resources(ERS_SPEC), renames, ers=True)
+
+    ers_only: dict[str, set] = {}
+    for key, names in (ov.get("ers_only_actions") or {}).items():
+        ers_only[key] = set(names)
+        for n in names:
+            if n not in (ers.get(key) or {}).get("routes", {}):
+                raise ValueError(f"overrides[ers_only_actions]: ERS {key} has no route '{n}'")
+
+    resources: dict[str, dict] = {}
+    for key in sorted(set(oa) | set(ers)):
+        res = _merge_resource(key, oa.get(key), ers.get(key), ers_only.get(key, set()))
+        _rename_routes(key, res, (ov.get("route_renames") or {}).get(key))
+        res["label"] = _ERS_LABELS.get(key) or " ".join(
+            w.upper() if w in _ACRONYMS else w.capitalize() for w in key.split("_"))
+        m = _POLICY_RE.match(key)
+        if res["family"] == "policy" and m:
+            res["scope"], res["object"] = m.group(1), m.group(2)
+        res["destructive_ops"] = sorted(
+            n for n, r in res["routes"].items()
+            if _is_destructive_route(r["api"], r, n)
+            or any(_is_destructive_route(a[n]["api"], a[n], n)
+                   for a in (res.get("alternates") or {}).values() if n in a))
+        resources[key] = res
+
+    for key in sorted(ov.get("route_renames") or {}):
+        if key not in resources:
+            raise ValueError(f"overrides[route_renames]: unknown resource '{key}'")
+
+    # Sessions are always MnT: one "session" resource holding every MnT route.
+    mnt_names = {(v["method"], v["path"]): n
+                 for n, v in (ov.get("mnt_routes") or {}).items()}
+    session: dict = {"family": "session", "label": "Sessions (MnT)", "routes": {}}
+    for r in _mnt_ops(MONITORING_SPEC):
+        name = mnt_names.get((r["method"], r["path"]))
+        if name is None:
+            kind = "lookup" if r["method"] == "GET" else "action"
+            name = f"{kind}:" + _snake(r["path"][len(_MNT_BASE):].replace("/", "_")
+                                      .replace("{", "").replace("}", ""))
+        _add_route(session, name, r)
+    for (m, pth), n in mnt_names.items():
+        if n not in session["routes"] or session["routes"][n]["path"] != pth:
+            raise ValueError(f"overrides[mnt_routes]: {m} {pth} not in the MnT spec")
+    session["destructive_ops"] = sorted(
+        n for n, r in session["routes"].items() if _is_destructive_route("mnt", r))
+    resources["session"] = session
+
+    views = sorted(json.loads((CATALOG_DIR / _FILES["dc"]).read_text(encoding="utf-8")))
+    reg: dict = {
+        "schema_version": REGISTRY_SCHEMA_VERSION,
+        "ise_version": ISE_VERSION,
+        "sources": ["iseapi_yaml/ers/ERS_APIs.yaml", "iseapi_yaml/monitoring/monitoring-open-api.yaml",
+                    "iseapi_yaml/openapi/*.yaml", "src/cisco_ise_mcp/catalog/dataconnect_views.json",
+                    "src/cisco_ise_mcp/catalog/registry_overrides.json"],
+        "aliases": {},
+        "resources": resources,
+        "operations": {},
+        "legacy_tools": {},
+        "reports": {"api": "dataconnect", "views": views},
+    }
+    _apply_overrides(reg, ov)
+    for name, spec in sorted((ov.get("system_operations") or {}).items()):
+        hit = _find_route(resources, spec["method"], spec["path"])
+        if hit is None:
+            raise ValueError(f"overrides[system_operations]: {name}: "
+                             f"{spec['method']} {spec['path']} not in the generated routes")
+        rkey, rname, route = hit
+        reg["operations"][name] = {"resource": rkey, "route": rname, **route,
+                                   "destructive": rname in resources[rkey]["destructive_ops"]
+                                   or name in (ov.get("destructive_operations") or [])}
+    for section in ("destructive_unsafe_writes",):
+        for spec in ov.get(section) or []:
+            if str(spec["method"]).upper() == "GET":
+                raise ValueError(f"overrides[{section}]: GET {spec['path']}: an Open API/ERS "
+                                 f"GET is never destructive")
+            hit = _find_route(resources, spec["method"], spec["path"])
+            if hit is None:
+                raise ValueError(f"overrides[{section}]: {spec['method']} {spec['path']} "
+                                 f"not in the generated routes")
+            rkey, rname, _ = hit
+            resources[rkey]["destructive_ops"] = sorted(
+                set(resources[rkey]["destructive_ops"]) | {rname})
+    for name in ov.get("destructive_operations") or []:
+        if name not in reg["operations"]:
+            raise ValueError(f"overrides[destructive_operations]: unknown operation '{name}'")
+    for tool, (rkey, rname) in sorted((ov.get("legacy_tools") or {}).items()):
+        if rname not in (resources.get(rkey) or {}).get("routes", {}):
+            raise ValueError(f"overrides[legacy_tools]: {tool}: no route {rkey}/{rname}")
+        reg["legacy_tools"][tool] = {"resource": rkey, "route": rname}
+    counts: dict[str, int] = {}
+    for r in resources.values():
+        for route in r["routes"].values():
+            counts[route["api"]] = counts.get(route["api"], 0) + 1
+    reg["stats"] = {"resources": len(resources), "routes": dict(sorted(counts.items()))}
+    validate_registry(reg)
+    return reg
+
+
+def dump_registry(reg: dict) -> str:
+    """Canonical serialisation: sorted keys, fixed indent, trailing newline."""
+    return json.dumps(reg, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def write_registry(path: Path | None = None) -> Path:
+    """Atomic write: temp file in the same directory, then os.replace."""
+    path = path or (CATALOG_DIR / REGISTRY_FILE)
+    text = dump_registry(build_registry())
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
+def validate_registry(reg: dict) -> None:
+    """Structural checks: every route has api/method/path (raises ValueError)."""
+    for key, res in reg["resources"].items():
+        if not res.get("routes"):
+            raise ValueError(f"resource '{key}' has no routes")
+        for name, r in res["routes"].items():
+            for f in ("api", "method", "path"):
+                if not isinstance(r.get(f), str) or not r[f]:
+                    raise ValueError(f"{key}.{name}: missing '{f}'")
+            if not isinstance(r.get("query", []), list):
+                raise ValueError(f"{key}.{name}: query must be a list")
+
+
 # ───────────────────────────── write / build / CLI ────────────────────────────
 
 def _dump(obj) -> str:
@@ -794,7 +1314,19 @@ def main(argv=None) -> int:
                     help="Do not download specs; build from the local iseapi_yaml files.")
     ap.add_argument("--no-network", action="store_true",
                     help="Skip ALL network (no spec download, no DevNet scrape).")
+    ap.add_argument("--registry-only", action="store_true",
+                    help="Only (re)generate catalog/registry.json from the local specs, "
+                         "overrides and Data Connect catalog (offline, deterministic).")
     args = ap.parse_args(argv)
+
+    if args.registry_only:
+        try:
+            out = write_registry()
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            print(f"ERROR building registry: {exc}", file=sys.stderr)
+            return 2
+        print(f"wrote {out.name}")
+        return 0
 
     want = _resolve_want(args)
     no_net = args.no_network
@@ -876,6 +1408,11 @@ def main(argv=None) -> int:
             meta[k] = merged
     meta_path.write_text(_dump(meta), encoding="utf-8")
     print("wrote _meta.json")
+    try:
+        print(f"wrote {write_registry().name}")
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"ERROR building registry: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cisco-ise-mcp"
-version = "1.1.1"
+version = "1.2.0"
 description = "MCP server for Cisco ISE — multi-deployment ERS, Open API, Monitoring, and Data Connect"
 readme = "README.md"
 license = {text = "MIT"}

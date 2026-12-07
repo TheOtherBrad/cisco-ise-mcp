@@ -1,0 +1,79 @@
+{
+ "_fixture": {
+  "args": {},
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_capabilities"
+ },
+ "response": {
+  "catalog": {
+   "counts": {
+    "dc": 70,
+    "ers": 79,
+    "monitoring": 16,
+    "openapi": 65
+   },
+   "generated_utc": "2026-11-30T14:52:15Z",
+   "ise_version": "3.4",
+   "sources": {
+    "dataconnect": "https://host008.example.com/docs/dataconnect/database-views/",
+    "ers": "iseapi_yaml/ers/ERS_APIs.yaml (via links.yaml)",
+    "monitoring": "iseapi_yaml/monitoring/monitoring-open-api.yaml (via links.yaml)",
+    "openapi": "iseapi_yaml/openapi/*.yaml (via links.yaml)"
+   }
+  },
+  "routing_rule": "Surfaces are ranked by precedence: (1) Open API (ise_openapi_*), (2) ERS (ise_ers_*), (3) Data Connect (ise_dc_*), (4) Monitor API / MnT (ise_mnt_*). When more than one surface can serve a request, use the highest-ranked one; fall back to the next only if the higher surface is unavailable, unsupported on this ISE version, disabled for the deployment, or errors. In practice: current configuration & state (network devices, endpoints, users, identity/endpoint groups, SGT/SGACL, nodes, policy sets, certificates, deployment lifecycle) → Open API or ERS; reporting / historical / aggregate / audit data that only the monitoring database exposes (RADIUS/TACACS authentication & accounting, posture, profiling, threat, guest, AUP, failures) → Data Connect; live session / CoA / failure-reason lookups with no higher equivalent → Monitor API (MnT, legacy XML). Data Connect outranks MnT, so prefer Data Connect for any reporting it can serve.",
+  "surface_precedence": [
+   "openapi",
+   "ers",
+   "data_connect",
+   "monitoring"
+  ],
+  "surfaces": {
+   "data_connect": {
+    "precedence_rank": 3,
+    "start_with": [
+     "ise_dc_list_views",
+     "ise_dc_view",
+     "ise_dc_query"
+    ],
+    "tool_prefix": "ise_dc_",
+    "transport": "Oracle TCPS (read-only SQL), port 2484",
+    "use_for": "Reporting / historical / aggregate / audit data that no higher surface exposes: authentication & accounting history, posture, profiling, sessions, config-change audit. Outranks Monitor API for any reporting it can serve."
+   },
+   "ers": {
+    "precedence_rank": 2,
+    "start_with": [
+     "ise_ers_resources",
+     "ise_ers_list",
+     "ise_ers_search"
+    ],
+    "tool_prefix": "ise_ers_",
+    "transport": "HTTPS /ers/config (Basic auth), port 443/9060",
+    "use_for": "Configuration object CRUD & current state: endpoints, NADs, users, identity/endpoint groups, SGT/SGACL, portals, guests, etc. Use when Open API has no endpoint for the object."
+   },
+   "monitoring": {
+    "legacy": true,
+    "passthrough": "ise_mnt_request for any uncurated /admin/API/mnt path",
+    "precedence_rank": 4,
+    "start_with": [
+     "ise_mnt_active_session_count",
+     "ise_mnt_request"
+    ],
+    "tool_prefix": "ise_mnt_",
+    "transport": "HTTPS /admin/API/mnt (Basic auth, admin creds), returns XML",
+    "use_for": "Lowest precedence (legacy XML). Live session count/list, session by MAC/IP/username, CoA reauth/disconnect, failure reasons. Use only when no higher surface (especially Data Connect) exposes the data."
+   },
+   "openapi": {
+    "passthrough": "ise_openapi_request for any uncurated /api/ path",
+    "precedence_rank": 1,
+    "start_with": [
+     "ise_openapi_request"
+    ],
+    "tool_prefix": "ise_openapi_",
+    "transport": "HTTPS /api/ (Basic auth), port 443 gateway or 9070",
+    "use_for": "Highest precedence. System/lifecycle + current state: policy sets (network-access/device-admin), certificates, backup/restore, repositories, patches, licensing, deployment/nodes."
+   }
+  }
+ }
+}

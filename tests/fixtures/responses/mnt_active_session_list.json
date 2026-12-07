@@ -1,0 +1,14 @@
+{
+ "_fixture": {
+  "args": {},
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_mnt_active_session_list"
+ },
+ "response": {
+  "body": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><activeList noOfActiveSession=\"1\"><activeSession><user_name>user001</user_name><calling_station_id>00:00:5e:00:53:01</calling_station_id><nas_ip_address>192.0.2.1</nas_ip_address><acct_session_id>00000003</acct_session_id><audit_session_id>FAKESESSION00000001</audit_session_id><server>host002.example.com</server><framed_ip_address>192.0.2.2</framed_ip_address><framed_ipv6_address/></activeSession></activeList>",
+  "code": 200,
+  "content_type": "application/xml;charset=UTF-8",
+  "status": "ok"
+ }
+}

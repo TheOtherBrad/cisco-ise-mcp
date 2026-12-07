@@ -1,0 +1,42 @@
+{
+ "_fixture": {
+  "args": {
+   "id": "00000000-0000-4000-8000-000000000001"
+  },
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_ers_get_networkdevice"
+ },
+ "response": {
+  "NetworkDevice": {
+   "NetworkDeviceGroupList": [
+    "Location#All Locations",
+    "IPSEC#Is IPSEC Device#No",
+    "Device Type#All Device Types#Firewall#FMC",
+    "Enforcement Mode#Enforcement Mode"
+   ],
+   "NetworkDeviceIPList": [
+    {
+     "ipaddress": "192.0.2.5",
+     "mask": 32
+    }
+   ],
+   "authenticationSettings": {
+    "dtlsRequired": false,
+    "enableKeyWrap": false,
+    "enableMultiSecret": "REDACTED",
+    "keyEncryptionKey": "",
+    "keyInputFormat": "ASCII",
+    "messageAuthenticatorCodeKey": "",
+    "networkProtocol": "RADIUS",
+    "radiusSharedSecret": "REDACTED",
+    "sendMAOnAllResponses": false
+   },
+   "coaPort": 1700,
+   "description": "",
+   "id": "00000000-0000-4000-8000-000000000001",
+   "name": "device-001",
+   "profileName": "Cisco"
+  }
+ }
+}

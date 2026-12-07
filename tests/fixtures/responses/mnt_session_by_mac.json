@@ -1,0 +1,16 @@
+{
+ "_fixture": {
+  "args": {
+   "mac": "00:00:5e:00:53:01"
+  },
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_mnt_session_by_mac"
+ },
+ "response": {
+  "body": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><sessionParameters><user_name>user001</user_name><nas_ip_address>192.0.2.1</nas_ip_address><calling_station_id>00:00:5e:00:53:01</calling_station_id><orig_calling_station_id>00:00:5e:00:53:01</orig_calling_station_id><cpmsession_id>AC1064010000000C942FFA5F</cpmsession_id><destination_ip_address>192.0.2.3</destination_ip_address><device_ip_address>192.0.2.1</device_ip_address><acs_server>ise</acs_server><framed_ip_address>192.0.2.2</framed_ip_address><auth_acs_timestamp>2026-10-31T18:15:32.202-05:00</auth_acs_timestamp><audit_session_id>FAKESESSION00000001</audit_session_id><nas_port_id>GigabitEthernet1/0/1</nas_port_id><posture_status></posture_status><nas_ipv6_address></nas_ipv6_address><framed_ipv6_address><ipv6_address></ipv6_address><ipv6_address>2001:db8::1</ipv6_address></framed_ipv6_address><other_attr_string></other_attr_string><acct_acs_timestamp>2026-12-06T17:15:47.862-06:00</acct_acs_timestamp><acct_session_id>00000003</acct_session_id><acct_status_type>Accounting-On</acct_status_type><acct_input_octets>319354111</acct_input_octets><acct_output_octets>0</acct_output_octets><acct_input_packets>1795221</acct_input_packets><acct_output_packets>0</acct_output_packets><endpoint_policy>Windows10-Workstation</endpoint_policy></sessionParameters>",
+  "code": 200,
+  "content_type": "application/xml;charset=UTF-8",
+  "status": "ok"
+ }
+}

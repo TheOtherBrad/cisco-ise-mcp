@@ -1,0 +1,79 @@
+{
+ "_fixture": {
+  "args": {
+   "size": 100
+  },
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_ers_list_networkdevice"
+ },
+ "response": {
+  "SearchResult": {
+   "has_next": false,
+   "has_previous": false,
+   "resources": [
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000001",
+     "name": "device-001"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000002",
+     "name": "device-002"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000003",
+     "name": "device-003"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000004",
+     "name": "device-004"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000005",
+     "name": "device-005"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000006",
+     "name": "device-006"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000007",
+     "name": "device-007"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000008",
+     "name": "device-008"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000009",
+     "name": "device-009"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000010",
+     "name": "device-010"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000011",
+     "name": "device-011"
+    },
+    {
+     "description": "",
+     "id": "00000000-0000-4000-8000-000000000012",
+     "name": "device-012"
+    }
+   ],
+   "total": 12
+  }
+ }
+}

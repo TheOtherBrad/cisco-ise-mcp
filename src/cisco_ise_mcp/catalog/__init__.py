@@ -17,6 +17,7 @@ Catalogs:
 from __future__ import annotations
 
 import json
+from types import MappingProxyType
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,6 +28,7 @@ _DC_FILE = "dataconnect_views.json"
 _OPENAPI_FILE = "openapi_endpoints.json"
 _MONITORING_FILE = "monitoring_endpoints.json"
 _META_FILE = "_meta.json"
+_REGISTRY_FILE = "registry.json"
 
 
 def _load(filename: str):
@@ -110,6 +112,118 @@ def get_monitoring_index() -> dict:
     return {e["tool"]: e for e in get_monitoring_endpoints()}
 
 
+REGISTRY_APIS = ("openapi", "ers", "mnt")
+REGISTRY_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+
+
+def _freeze(obj):
+    """Deep-freeze JSON data: dict -> MappingProxyType, list -> tuple."""
+    if isinstance(obj, dict):
+        return MappingProxyType({k: _freeze(v) for k, v in obj.items()})
+    if isinstance(obj, list):
+        return tuple(_freeze(v) for v in obj)
+    return obj
+
+
+def thaw(obj):
+    """Inverse of the freeze: a plain mutable copy (for tests / tooling)."""
+    if isinstance(obj, (dict, MappingProxyType)):
+        return {k: thaw(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [thaw(v) for v in obj]
+    return obj
+
+
+MIN_DESTRUCTIVE_OPS = 100  # sanity floor (the shipped registry holds far more)
+
+
+def _validate_registry(data) -> None:
+    """Fail closed (ValueError) on any malformed registry content."""
+    def bad(msg):
+        raise ValueError(f"{_REGISTRY_FILE} is malformed: {msg}")
+
+    if not isinstance(data, dict):
+        bad("top level must be an object")
+    for sect in ("resources", "aliases", "legacy_tools"):
+        if not isinstance(data.get(sect), dict) or not data[sect]:
+            bad(f"'{sect}' must be a non-empty object")
+
+    def check_route(where, raw):
+        if not isinstance(raw, dict):
+            bad(f"{where}: route must be an object")
+        if raw.get("api") not in REGISTRY_APIS:
+            bad(f"{where}: api {raw.get('api')!r} not in {REGISTRY_APIS}")
+        if raw.get("method") not in REGISTRY_METHODS:
+            bad(f"{where}: method {raw.get('method')!r} not in {sorted(REGISTRY_METHODS)}")
+        path = raw.get("path")
+        if not isinstance(path, str) or not path.startswith("/"):
+            bad(f"{where}: path must be a string starting with '/'")
+        if not isinstance(raw.get("query", []), list):
+            bad(f"{where}: query must be an array")
+
+    for key, entry in data["resources"].items():
+        if not isinstance(entry, dict):
+            bad(f"resource '{key}' must be an object")
+        for req in ("label", "family", "routes", "destructive_ops"):
+            if req not in entry:
+                bad(f"resource '{key}' is missing '{req}'")
+        if not isinstance(entry["routes"], dict) or not entry["routes"]:
+            bad(f"resource '{key}': routes must be a non-empty object")
+        ops = set(entry["routes"])
+        for op, raw in entry["routes"].items():
+            check_route(f"{key}.routes.{op}", raw)
+        alts = entry.get("alternates") or {}
+        if not isinstance(alts, dict):
+            bad(f"resource '{key}': alternates must be an object")
+        for api, alt in alts.items():
+            if api not in REGISTRY_APIS or not isinstance(alt, dict):
+                bad(f"resource '{key}': invalid alternates api {api!r}")
+            for op, raw in alt.items():
+                check_route(f"{key}.alternates.{api}.{op}", raw)
+                if raw["api"] != api:
+                    bad(f"{key}.alternates.{api}.{op}: api mismatch")
+                ops.add(op)
+        d = entry["destructive_ops"]
+        if not isinstance(d, list) or not set(d) <= ops:
+            bad(f"resource '{key}': destructive_ops must be a subset of its operations")
+        # Owner rule: an Open API / ERS GET is never destructive (the MnT CoA GET
+        # gate is a legacy exception and lives on the MnT surface only).
+        all_routes = list(entry["routes"].items())
+        for alt in alts.values():
+            all_routes.extend(alt.items())
+        for op, raw in all_routes:
+            if op in d and raw["api"] in ("ers", "openapi") and raw["method"] == "GET":
+                bad(f"resource '{key}': GET route '{op}' on {raw['api']} is marked destructive")
+    n_destructive = sum(
+        len(e["destructive_ops"]) for e in data["resources"].values())
+    if n_destructive < MIN_DESTRUCTIVE_OPS:  # a gutted registry would gate nothing
+        bad(f"only {n_destructive} destructive operations (< {MIN_DESTRUCTIVE_OPS})")
+    for alias, target in data["aliases"].items():
+        if target not in data["resources"]:
+            bad(f"alias '{alias}' -> unknown resource '{target}'")
+    for tool, leg in data["legacy_tools"].items():
+        if (not isinstance(leg, dict) or leg.get("resource") not in data["resources"]
+                or leg.get("route") not in data["resources"][leg["resource"]]["routes"]):
+            bad(f"legacy tool '{tool}' points at a missing resource/route")
+
+
+def _load_registry_validated(data) -> "MappingProxyType":
+    _validate_registry(data)
+    return _freeze(data)
+
+
+@lru_cache(maxsize=1)
+def get_registry():
+    """Unified route registry (generated by ``scripts/refresh_catalog.py``).
+
+    Read-only runtime view of ``registry.json``: validated (fail closed) and
+    deep-frozen (MappingProxyType / tuples), so the shared cached object cannot
+    be mutated by any caller. Use ``thaw()`` for a mutable copy. See
+    ``cisco_ise_mcp.registry`` for the ``resolve()`` API.
+    """
+    return _load_registry_validated(_load(_REGISTRY_FILE))
+
+
 @lru_cache(maxsize=1)
 def get_meta() -> dict:
     """Catalog provenance: source URLs, ISE version, generation time, checksums."""
@@ -188,6 +302,8 @@ __all__ = [
     "get_openapi_index",
     "get_monitoring_endpoints",
     "get_monitoring_index",
+    "get_registry",
+    "thaw",
     "get_meta",
     "get_fact_view_names",
     "unknown_fact_views",

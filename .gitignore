@@ -51,3 +51,6 @@ Thumbs.db
 .idea/
 .vscode/
 .claude/
+
+# Local measurement output from scripts/measure_context.py (numbers are published in docs/CHANGELOG.md)
+docs/metrics/

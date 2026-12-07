@@ -37,7 +37,7 @@ from urllib.parse import unquote
 from mcp.types import Tool, ToolAnnotations
 
 from cisco_ise_mcp import _mcpcompat as compat
-from cisco_ise_mcp import audit, catalog, config, routing
+from cisco_ise_mcp import audit, catalog, config, registry, routing
 from cisco_ise_mcp.limits import LimitExceeded
 from cisco_ise_mcp.openapi import (
     list_ers_tools, handle_ers_tool,
@@ -345,7 +345,9 @@ def _is_write_call(name: str, arguments: dict) -> bool:
         if str(arguments.get("method", "GET")).upper() != "GET":
             return True
         return _is_destructive(name, arguments)  # e.g. MnT GET .../CoA/...
-    return False
+    # Fixed typed tools can still reach a state-changing route through a path
+    # argument (ise_ers_get with id='getall'; ise_ers_update with id='register').
+    return _is_destructive(name, arguments)
 
 
 def _read_only_refusal(name: str) -> dict:
@@ -695,30 +697,89 @@ def _norm_path(path) -> str:
     return p if p.startswith("/") else "/" + p
 
 
+def _registry_destructive(api: str, method: str, path) -> bool:
+    """Registry-backed classification of a concrete call; fails CLOSED.
+
+    The registry (catalog/registry.json, generated from the specs plus
+    registry_overrides.json) is the single source for which Open API / ERS
+    routes are destructive. Any error while consulting it counts as destructive.
+    """
+    try:
+        return registry.is_destructive_call(api, method, path)
+    except Exception:  # noqa: BLE001 — fail closed
+        return True
+
+
+_ERS_TYPED_METHOD = {"list": "GET", "get": "GET", "get_by_name": "GET", "search": "GET",
+                     "create": "POST", "update": "PUT", "patch": "PATCH", "delete": "DELETE"}
+
+
+def _ers_typed_call(name: str, arguments: dict):
+    """(method, path) a typed/generic ERS CRUD tool call would hit, or None.
+
+    The id is spliced in verbatim (it is percent-decoded for classification
+    anyway), so ``update`` with id='register' is seen as PUT .../register.
+    """
+    rest = name[len("ise_ers_"):]
+    if rest in _ERS_TYPED_METHOD:  # generic tool: resource is an argument
+        action, res_key = rest, arguments.get("resource")
+    else:                          # ise_ers_<action>_<resource>
+        parts = rest.split("_", 1)
+        if len(parts) != 2:
+            return None
+        action, res_key = parts
+        if action == "get" and res_key.startswith("by_name"):
+            action, res_key = "get_by_name", rest[len("get_by_name_"):]
+    method = _ERS_TYPED_METHOD.get(action)
+    res = catalog.get_ers_resources().get(res_key) if isinstance(res_key, str) else None
+    if method is None or res is None:
+        return None  # unknown resource/action: dispatch raises, no HTTP call is made
+    path = f"/ers/config/{res['path']}"
+    if action in ("get", "update", "patch", "delete"):
+        path += f"/{arguments.get('id', '')}"
+    elif action == "get_by_name":
+        path += f"/name/{arguments.get('name', '')}"
+    return method, path
+
+
 def _is_destructive(name: str, arguments: dict) -> bool:
     """True if this specific call performs a destructive ISE-side operation."""
+    if name in _PASSTHROUGHS and any(
+            k in arguments and not isinstance(arguments[k], str) for k in ("method", "path")):
+        return True  # fail closed: a present-but-non-text method/path is never "safe"
     if name.startswith("ise_ers_"):
         action = name[len("ise_ers_"):]
         if action == "request":
-            return str(arguments.get("method", "")).upper() == "DELETE"
-        return action.split("_", 1)[0] == "delete"
+            method = str(arguments.get("method", "")).strip().upper()
+            return method == "DELETE" or _registry_destructive(
+                "ers", method, arguments.get("path", ""))
+        if action.split("_", 1)[0] == "delete":
+            return True
+        call = _ers_typed_call(name, arguments)
+        return bool(call) and _registry_destructive("ers", *call)
     if name.startswith("ise_openapi_"):
         if name == "ise_openapi_request":
-            method = str(arguments.get("method", "")).upper()
+            method = str(arguments.get("method", "")).strip().upper()
             if method == "DELETE":
                 return True
-            return method != "GET" and bool(
-                _DESTRUCTIVE_OPENAPI_PATH.search(_norm_path(arguments.get("path"))))
+            if method != "GET" and _DESTRUCTIVE_OPENAPI_PATH.search(
+                    _norm_path(arguments.get("path", ""))):
+                return True
+            return _registry_destructive("openapi", method, arguments.get("path", ""))
         key = name[len("ise_openapi_"):]
         if key in _DESTRUCTIVE_OPENAPI_POST:
             return True
         entry = catalog.get_openapi_index().get(key)
-        return bool(entry) and entry.get("method", "GET").upper() == "DELETE"
+        return bool(entry) and (
+            entry.get("method", "GET").upper() == "DELETE"
+            or _registry_destructive("openapi", entry.get("method", "GET"), entry.get("path")))
     if name.startswith("ise_mnt_"):
         if name == "ise_mnt_request":
-            if str(arguments.get("method", "")).upper() == "DELETE":
+            if str(arguments.get("method", "")).strip().upper() == "DELETE":
                 return True
-            return bool(_DESTRUCTIVE_MNT_PATH.search(_norm_path(arguments.get("path"))))
+            # Legacy exception: MnT CoA (reauth/disconnect) is a GET in the spec but
+            # has always been gated as destructive. Open API / ERS GETs never are.
+            return bool(_DESTRUCTIVE_MNT_PATH.search(_norm_path(arguments.get("path", ""))))
         key = name[len("ise_mnt_"):]
         return "delete" in key or key in _DESTRUCTIVE_MNT_TOOLS
     return False
@@ -740,7 +801,9 @@ def _maybe_destructive(name: str) -> bool:
         if key in _DESTRUCTIVE_OPENAPI_POST:
             return True
         entry = catalog.get_openapi_index().get(key)
-        return bool(entry) and entry.get("method", "GET").upper() == "DELETE"
+        return bool(entry) and (
+            entry.get("method", "GET").upper() == "DELETE"
+            or _registry_destructive("openapi", entry.get("method", "GET"), entry.get("path")))
     if name.startswith("ise_mnt_"):
         key = name[len("ise_mnt_"):]
         return "delete" in key or key in _DESTRUCTIVE_MNT_TOOLS
@@ -939,7 +1002,7 @@ def _version() -> str:
         import importlib.metadata
         return importlib.metadata.version("cisco-ise-mcp")
     except Exception:  # noqa: BLE001 — source checkout without metadata
-        return "1.1.1"
+        return "1.2.0"
 
 
 server = compat.make_server("cisco-ise-mcp", _version(), _list_tools, call_tool)

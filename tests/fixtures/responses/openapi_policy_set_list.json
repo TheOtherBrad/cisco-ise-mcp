@@ -1,0 +1,326 @@
+{
+ "_fixture": {
+  "args": {},
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_openapi_radius_policy_set_list"
+ },
+ "response": {
+  "response": [
+   {
+    "condition": {
+     "attributeName": "User-Name",
+     "attributeValue": "ntradping",
+     "conditionType": "ConditionAttributes",
+     "dictionaryName": "Radius",
+     "dictionaryValue": null,
+     "isNegate": false,
+     "link": null,
+     "operator": "equals"
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000113",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000113",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "ntRadPing",
+    "rank": 0,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "children": [
+      {
+       "children": [
+        {
+         "attributeName": "Service-Type",
+         "attributeValue": "Authenticate Only",
+         "conditionType": "ConditionAttributes",
+         "dictionaryName": "Radius",
+         "dictionaryValue": null,
+         "isNegate": false,
+         "link": null,
+         "operator": "equals"
+        },
+        {
+         "attributeName": "Service-Type",
+         "attributeValue": "Login",
+         "conditionType": "ConditionAttributes",
+         "dictionaryName": "Radius",
+         "dictionaryValue": null,
+         "isNegate": false,
+         "link": null,
+         "operator": "equals"
+        }
+       ],
+       "conditionType": "ConditionOrBlock",
+       "isNegate": false,
+       "link": null
+      },
+      {
+       "attributeName": "Device Type",
+       "attributeValue": "All Device Types#Firewall",
+       "conditionType": "ConditionAttributes",
+       "dictionaryName": "DEVICE",
+       "dictionaryValue": null,
+       "isNegate": false,
+       "link": null,
+       "operator": "startsWith"
+      }
+     ],
+     "conditionType": "ConditionAndBlock",
+     "isNegate": false,
+     "link": null
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000114",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000114",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002-FirewallAuth",
+    "rank": 1,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "attributeName": "Called-Station-ID",
+     "attributeValue": "user002-Hotspot",
+     "conditionType": "ConditionAttributes",
+     "dictionaryName": "Radius",
+     "dictionaryValue": null,
+     "isNegate": false,
+     "link": null,
+     "operator": "endsWith"
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000115",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000115",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002-Hotspot",
+    "rank": 2,
+    "serviceName": "MAB_Only",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "attributeName": "Called-Station-ID",
+     "attributeValue": "user002-iPSK",
+     "conditionType": "ConditionAttributes",
+     "dictionaryName": "Radius",
+     "dictionaryValue": null,
+     "isNegate": false,
+     "link": null,
+     "operator": "endsWith"
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000116",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000116",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002-iPSK",
+    "rank": 3,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "children": [
+      {
+       "attributeName": "Device Type",
+       "attributeValue": "All Device Types#Firewall",
+       "conditionType": "ConditionAttributes",
+       "dictionaryName": "DEVICE",
+       "dictionaryValue": null,
+       "isNegate": false,
+       "link": null,
+       "operator": "equals"
+      },
+      {
+       "attributeName": "NAS-Port-Type",
+       "attributeValue": "Virtual",
+       "conditionType": "ConditionAttributes",
+       "dictionaryName": "Radius",
+       "dictionaryValue": null,
+       "isNegate": false,
+       "link": null,
+       "operator": "equals"
+      }
+     ],
+     "conditionType": "ConditionAndBlock",
+     "isNegate": false,
+     "link": null
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000117",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000117",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002-VPN",
+    "rank": 4,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "children": [
+      {
+       "attributeName": "Called-Station-ID",
+       "attributeValue": "user002-BYOD",
+       "conditionType": "ConditionAttributes",
+       "dictionaryName": "Radius",
+       "dictionaryValue": null,
+       "isNegate": false,
+       "link": null,
+       "operator": "endsWith"
+      },
+      {
+       "conditionType": "ConditionReference",
+       "description": "A condition to match 802.1X based authentication requests from wireless LAN controllers, according to the corresponding 802.1x attributes defined in the device profile.",
+       "id": "00000000-0000-4000-8000-000000000119",
+       "isNegate": false,
+       "link": null,
+       "name": "Wireless_802.1X"
+      }
+     ],
+     "conditionType": "ConditionAndBlock",
+     "isNegate": false,
+     "link": null
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000118",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000118",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002-BYOD",
+    "rank": 5,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "attributeName": "Called-Station-ID",
+     "attributeValue": "user002-8021x",
+     "conditionType": "ConditionAttributes",
+     "dictionaryName": "Radius",
+     "dictionaryValue": null,
+     "isNegate": false,
+     "link": null,
+     "operator": "endsWith"
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000120",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000120",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002-8021x",
+    "rank": 6,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "conditionType": "ConditionReference",
+     "description": "A condition to match MAC Authentication Bypass service based authentication requests from switches, according to the corresponding MAB attributes defined in the device profile.",
+     "id": "00000000-0000-4000-8000-000000000122",
+     "isNegate": false,
+     "link": null,
+     "name": "Wired_MAB"
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000121",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000121",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002 Wired MAB",
+    "rank": 7,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": {
+     "conditionType": "ConditionReference",
+     "description": "A condition to match 802.1X based authentication requests from switches, according to the corresponding 802.1x attributes defined in the device profile.",
+     "id": "00000000-0000-4000-8000-000000000124",
+     "isNegate": false,
+     "link": null,
+     "name": "Wired_802.1X"
+    },
+    "default": false,
+    "description": null,
+    "hitCounts": 1,
+    "id": "00000000-0000-4000-8000-000000000123",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000123",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "user002 Wired Dot1x",
+    "rank": 8,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   },
+   {
+    "condition": null,
+    "default": true,
+    "description": "Default policy set",
+    "hitCounts": 0,
+    "id": "00000000-0000-4000-8000-000000000125",
+    "isProxy": false,
+    "link": {
+     "href": "https://host006.example.com/api/v1/policy/network-access/policy-set/00000000-0000-4000-8000-000000000125",
+     "rel": "self",
+     "type": "application/json"
+    },
+    "name": "Default",
+    "rank": 9,
+    "serviceName": "Default Network Access",
+    "state": "enabled"
+   }
+  ],
+  "version": "1.0.0"
+ }
+}

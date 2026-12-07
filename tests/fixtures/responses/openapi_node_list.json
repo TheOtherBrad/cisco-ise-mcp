@@ -1,0 +1,51 @@
+{
+ "_fixture": {
+  "args": {},
+  "sanitized": true,
+  "source": "lab",
+  "tool": "ise_openapi_deployment_node_list"
+ },
+ "response": {
+  "response": [
+   {
+    "fqdn": "host003.example.com",
+    "hostname": "host001.example.com",
+    "ipAddress": "192.0.2.3",
+    "nodeStatus": "Connected",
+    "roles": [
+     "PrimaryAdmin",
+     "SecondaryMonitoring"
+    ],
+    "services": [
+     "PassiveIdentity",
+     "Session",
+     "Profiler",
+     "SXP",
+     "DeviceAdmin",
+     "pxGrid",
+     "pxGridCloud"
+    ]
+   },
+   {
+    "fqdn": "host005.example.com",
+    "hostname": "host004.example.com",
+    "ipAddress": "192.0.2.6",
+    "nodeStatus": "Connected",
+    "roles": [
+     "SecondaryAdmin",
+     "PrimaryMonitoring"
+    ],
+    "services": [
+     "Session",
+     "Profiler",
+     "SXP",
+     "DeviceAdmin",
+     "PassiveIdentity",
+     "pxGrid",
+     "pxGridCloud"
+    ]
+   }
+  ],
+  "version": "1.0.0"
+ }
+}

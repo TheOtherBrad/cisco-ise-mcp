@@ -1,0 +1,780 @@
+{
+  "_comment": "Curated overrides applied AFTER scripts/refresh_catalog.py build_registry() generates registry.json. Every reference is validated; a stale entry fails generation.",
+  "schema_version": 1,
+  "renames": {
+    "backup_restore_config_last_backup_status": "backup_status",
+    "certs_certificate_signing_request": "csr",
+    "certs_system_certificate": "system_certificate",
+    "certs_trusted_certificate": "trusted_certificate",
+    "deployment_node": "node",
+    "deployment_node_group": "node_group",
+    "license_system_connection_type": "license_connection_type",
+    "license_system_eval_license": "license_eval",
+    "license_system_smart_state": "license_smart_state",
+    "license_system_tier_state": "license_tier_state",
+    "policy_device_admin_command_sets": "tacacscommandsets",
+    "policy_device_admin_condition": "device_admin_condition",
+    "policy_device_admin_policy_set": "device_admin_policy_set",
+    "policy_device_admin_policy_set_authentication": "device_admin_authentication",
+    "policy_device_admin_policy_set_authorization": "device_admin_authorization",
+    "policy_device_admin_policy_set_exception": "device_admin_exception",
+    "policy_device_admin_policy_set_global_exception": "device_admin_global_exception",
+    "policy_device_admin_policy_set_mfa": "device_admin_mfa",
+    "policy_device_admin_shell_profiles": "tacacsprofile",
+    "policy_network_access_authorization_profiles": "authorizationprofile",
+    "policy_network_access_condition": "network_access_condition",
+    "policy_network_access_dictionaries": "network_access_dictionary",
+    "policy_network_access_dictionaries_attribute": "network_access_dictionary_attribute",
+    "policy_network_access_policy_set": "network_access_policy_set",
+    "policy_network_access_policy_set_authentication": "network_access_authentication",
+    "policy_network_access_policy_set_authorization": "network_access_authorization",
+    "policy_network_access_policy_set_exception": "network_access_exception",
+    "policy_network_access_policy_set_global_exception": "network_access_global_exception",
+    "policy_network_access_policy_set_mfa": "network_access_mfa",
+    "profiler_policy": "profilerprofile",
+    "rbac_admin_user": "adminuser",
+    "systemcertificate": "system_certificate",
+    "trustsec_security_group": "sgt"
+  },
+  "aliases": {
+    "admin_user": "adminuser",
+    "cert_csr": "csr",
+    "cert_system": "system_certificate",
+    "cert_trusted": "trusted_certificate",
+    "command_sets": "tacacscommandsets",
+    "deployment_node": "node",
+    "license_eval_license": "license_eval",
+    "profiler_policy": "profilerprofile",
+    "rbac_admin_user": "adminuser",
+    "repo": "repository",
+    "repositories": "repository",
+    "security_group": "sgt",
+    "shell_profiles": "tacacsprofile",
+    "systemcertificate": "system_certificate"
+  },
+  "families": {
+    "deploymentinfo": "system",
+    "reportconfig": "system",
+    "sessionservicenode": "system",
+    "supportbundle": "system",
+    "supportbundledownload": "system",
+    "supportbundlestatus": "system",
+    "telemetryinfo": "system"
+  },
+  "min_version": {
+    "endpoint": {
+      "openapi": "3.2"
+    },
+    "profilerprofile": {
+      "openapi": "3.4"
+    }
+  },
+  "route_renames": {
+    "system_certificate": {
+      "get": "list",
+      "get@/api/v1/certs/system-certificate/{hostName}/{id}": "get"
+    }
+  },
+  "ers_only_actions": {
+    "endpoint": [
+      "action:deregister",
+      "action:getrejectedendpoints",
+      "action:register",
+      "action:releaserejectedendpoint"
+    ]
+  },
+  "mnt_routes": {
+    "lookup:active_count": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/ActiveCount"
+    },
+    "lookup:active_list": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/ActiveList"
+    },
+    "lookup:posture_count": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/PostureCount"
+    },
+    "lookup:profiler_count": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/ProfilerCount"
+    },
+    "lookup:auth_list": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/AuthList/{startTime}/{endTime}"
+    },
+    "lookup:by_mac": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/MACAddress/{mac}"
+    },
+    "lookup:by_username": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/UserName/{username}"
+    },
+    "lookup:by_ip": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/IPAddress/{ipaddress}"
+    },
+    "lookup:by_endpoint_ip": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/EndPointIPAddress/{ip}"
+    },
+    "lookup:by_session_id": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Session/Active/SessionID/{sid}/{outputType}"
+    },
+    "lookup:version": {
+      "method": "GET",
+      "path": "/admin/API/mnt/Version"
+    },
+    "lookup:failure_reasons": {
+      "method": "GET",
+      "path": "/admin/API/mnt/FailureReasons"
+    },
+    "action:coa_reauth": {
+      "method": "GET",
+      "path": "/admin/API/mnt/CoA/Reauth/{node}/{mac}/{type}"
+    },
+    "action:coa_disconnect": {
+      "method": "GET",
+      "path": "/admin/API/mnt/CoA/Disconnect/{node}/{mac}/{option}"
+    },
+    "action:delete_by_mac": {
+      "method": "DELETE",
+      "path": "/admin/API/mnt/Session/Delete/MACAddress/{mac}"
+    },
+    "action:delete_by_session_id": {
+      "method": "DELETE",
+      "path": "/admin/API/mnt/Session/Delete/SessionID/{sid}"
+    },
+    "action:delete_all": {
+      "method": "DELETE",
+      "path": "/admin/API/mnt/Session/Delete/All"
+    }
+  },
+  "system_operations": {
+    "backup_create": {
+      "method": "POST",
+      "path": "/api/v1/backup-restore/config/backup"
+    },
+    "backup_cancel": {
+      "method": "POST",
+      "path": "/api/v1/backup-restore/config/cancel-backup"
+    },
+    "backup_restore": {
+      "method": "POST",
+      "path": "/api/v1/backup-restore/config/restore"
+    },
+    "backup_schedule_create": {
+      "method": "POST",
+      "path": "/api/v1/backup-restore/config/schedule-config-backup"
+    },
+    "backup_schedule_update": {
+      "method": "PUT",
+      "path": "/api/v1/backup-restore/config/schedule-config-backup"
+    },
+    "cert_system_import": {
+      "method": "POST",
+      "path": "/api/v1/certs/system-certificate/import"
+    },
+    "cert_system_export": {
+      "method": "POST",
+      "path": "/api/v1/certs/system-certificate/export"
+    },
+    "cert_trusted_import": {
+      "method": "POST",
+      "path": "/api/v1/certs/trusted-certificate/import"
+    },
+    "patch_install": {
+      "method": "POST",
+      "path": "/api/v1/patch/install"
+    },
+    "patch_rollback": {
+      "method": "POST",
+      "path": "/api/v1/patch/rollback"
+    },
+    "hotpatch_install": {
+      "method": "POST",
+      "path": "/api/v1/hotpatch/install"
+    },
+    "hotpatch_rollback": {
+      "method": "POST",
+      "path": "/api/v1/hotpatch/rollback"
+    },
+    "license_smart_state_set": {
+      "method": "POST",
+      "path": "/api/v1/license/system/smart-state"
+    },
+    "license_register": {
+      "method": "POST",
+      "path": "/api/v1/license/system/register"
+    }
+  },
+  "destructive_operations": [
+    "backup_restore",
+    "cert_system_import",
+    "cert_trusted_import",
+    "hotpatch_install",
+    "hotpatch_rollback",
+    "patch_install",
+    "patch_rollback"
+  ],
+  "report_redirects": {
+    "mnt:lookup:auth_list": "radius_authentications",
+    "mnt:lookup:failure_reasons": "failure_code_cause"
+  },
+  "sample_payloads": {
+    "endpoint": {
+      "create": {
+        "mac": "AA:BB:CC:DD:EE:FF",
+        "description": "example endpoint",
+        "staticGroupAssignment": false
+      }
+    },
+    "repository": {
+      "create": {
+        "name": "repo_name",
+        "protocol": "SFTP",
+        "path": "/backups",
+        "serverName": "sftp.example.com",
+        "userName": "<user>",
+        "password": "<password>"
+      }
+    },
+    "networkdevice": {
+      "create": {
+        "NetworkDevice": {
+          "name": "switch01",
+          "description": "example",
+          "NetworkDeviceIPList": [
+            {
+              "ipaddress": "192.0.2.10",
+              "mask": 32
+            }
+          ],
+          "authenticationSettings": {
+            "radiusSharedSecret": "<shared-secret>"
+          }
+        }
+      }
+    },
+    "endpointgroup": {
+      "create": {
+        "EndPointGroup": {
+          "name": "example-group",
+          "description": "example"
+        }
+      }
+    },
+    "internaluser": {
+      "create": {
+        "InternalUser": {
+          "name": "example",
+          "password": "<password>",
+          "enabled": true
+        }
+      }
+    },
+    "sgt": {
+      "create": {
+        "Sgt": {
+          "name": "Example_SGT",
+          "value": 100,
+          "description": "example"
+        }
+      }
+    },
+    "network_access_policy_set": {
+      "create": {
+        "default": false,
+        "name": "Example",
+        "description": "example",
+        "condition": null,
+        "serviceName": "Default Network Access",
+        "state": "enabled",
+        "rank": 0
+      }
+    }
+  },
+  "destructive_ops": {
+    "system_certificate": [
+      "action:import"
+    ],
+    "trusted_certificate": [
+      "action:import"
+    ],
+    "patch": [
+      "action:install",
+      "action:rollback"
+    ],
+    "hotpatch": [
+      "action:install",
+      "action:rollback"
+    ],
+    "backup_restore_config_restore": [
+      "create"
+    ]
+  },
+  "legacy_tools": {
+    "active_session_count": [
+      "session",
+      "lookup:active_count"
+    ],
+    "active_session_list": [
+      "session",
+      "lookup:active_list"
+    ],
+    "auth_session_list": [
+      "session",
+      "lookup:auth_list"
+    ],
+    "backup_cancel": [
+      "backup_restore_config_cancel_backup",
+      "create"
+    ],
+    "backup_create": [
+      "backup_restore_config_backup",
+      "create"
+    ],
+    "backup_last_status": [
+      "backup_status",
+      "list"
+    ],
+    "backup_restore": [
+      "backup_restore_config_restore",
+      "create"
+    ],
+    "backup_schedule_create": [
+      "backup_restore_config_schedule_config_backup",
+      "create"
+    ],
+    "backup_schedule_update": [
+      "backup_restore_config_schedule_config_backup",
+      "update"
+    ],
+    "cert_csr_list": [
+      "csr",
+      "list"
+    ],
+    "cert_system_delete": [
+      "system_certificate",
+      "delete"
+    ],
+    "cert_system_export": [
+      "system_certificate",
+      "action:export"
+    ],
+    "cert_system_get": [
+      "system_certificate",
+      "get"
+    ],
+    "cert_system_import": [
+      "system_certificate",
+      "action:import"
+    ],
+    "cert_system_list": [
+      "system_certificate",
+      "list"
+    ],
+    "cert_trusted_delete": [
+      "trusted_certificate",
+      "delete"
+    ],
+    "cert_trusted_get": [
+      "trusted_certificate",
+      "get"
+    ],
+    "cert_trusted_import": [
+      "trusted_certificate",
+      "action:import"
+    ],
+    "cert_trusted_list": [
+      "trusted_certificate",
+      "list"
+    ],
+    "cert_trusted_update": [
+      "trusted_certificate",
+      "update"
+    ],
+    "coa_disconnect": [
+      "session",
+      "action:coa_disconnect"
+    ],
+    "coa_reauth": [
+      "session",
+      "action:coa_reauth"
+    ],
+    "deployment_node_get": [
+      "node",
+      "get"
+    ],
+    "deployment_node_group_list": [
+      "node_group",
+      "list"
+    ],
+    "deployment_node_list": [
+      "node",
+      "list"
+    ],
+    "failure_reasons": [
+      "session",
+      "lookup:failure_reasons"
+    ],
+    "hotpatch_install": [
+      "hotpatch",
+      "action:install"
+    ],
+    "hotpatch_list": [
+      "hotpatch",
+      "list"
+    ],
+    "hotpatch_rollback": [
+      "hotpatch",
+      "action:rollback"
+    ],
+    "license_connection_type_get": [
+      "license_connection_type",
+      "list"
+    ],
+    "license_eval_get": [
+      "license_eval",
+      "list"
+    ],
+    "license_register": [
+      "license_system_register",
+      "create"
+    ],
+    "license_smart_state_get": [
+      "license_smart_state",
+      "list"
+    ],
+    "license_smart_state_set": [
+      "license_smart_state",
+      "create"
+    ],
+    "license_tier_state_get": [
+      "license_tier_state",
+      "list"
+    ],
+    "mnt_version": [
+      "session",
+      "lookup:version"
+    ],
+    "patch_install": [
+      "patch",
+      "action:install"
+    ],
+    "patch_list": [
+      "patch",
+      "list"
+    ],
+    "patch_rollback": [
+      "patch",
+      "action:rollback"
+    ],
+    "posture_session_count": [
+      "session",
+      "lookup:posture_count"
+    ],
+    "profiler_session_count": [
+      "session",
+      "lookup:profiler_count"
+    ],
+    "radius_authentication_create": [
+      "network_access_authentication",
+      "create"
+    ],
+    "radius_authentication_list": [
+      "network_access_authentication",
+      "list"
+    ],
+    "radius_authorization_create": [
+      "network_access_authorization",
+      "create"
+    ],
+    "radius_authorization_list": [
+      "network_access_authorization",
+      "list"
+    ],
+    "radius_condition_create": [
+      "network_access_condition",
+      "create"
+    ],
+    "radius_condition_get": [
+      "network_access_condition",
+      "get"
+    ],
+    "radius_condition_list": [
+      "network_access_condition",
+      "list"
+    ],
+    "radius_dictionary_get": [
+      "network_access_dictionary",
+      "get"
+    ],
+    "radius_dictionary_list": [
+      "network_access_dictionary",
+      "list"
+    ],
+    "radius_exception_list": [
+      "network_access_exception",
+      "list"
+    ],
+    "radius_global_exception_list": [
+      "network_access_global_exception",
+      "list"
+    ],
+    "radius_policy_set_create": [
+      "network_access_policy_set",
+      "create"
+    ],
+    "radius_policy_set_delete": [
+      "network_access_policy_set",
+      "delete"
+    ],
+    "radius_policy_set_get": [
+      "network_access_policy_set",
+      "get"
+    ],
+    "radius_policy_set_list": [
+      "network_access_policy_set",
+      "list"
+    ],
+    "radius_policy_set_update": [
+      "network_access_policy_set",
+      "update"
+    ],
+    "repo_create": [
+      "repository",
+      "create"
+    ],
+    "repo_delete": [
+      "repository",
+      "delete"
+    ],
+    "repo_get": [
+      "repository",
+      "get"
+    ],
+    "repo_list": [
+      "repository",
+      "list"
+    ],
+    "repo_list_files": [
+      "repository_files",
+      "list"
+    ],
+    "repo_update": [
+      "repository",
+      "update"
+    ],
+    "session_by_endpoint_ip": [
+      "session",
+      "lookup:by_endpoint_ip"
+    ],
+    "session_by_id": [
+      "session",
+      "lookup:by_session_id"
+    ],
+    "session_by_ip": [
+      "session",
+      "lookup:by_ip"
+    ],
+    "session_by_mac": [
+      "session",
+      "lookup:by_mac"
+    ],
+    "session_by_username": [
+      "session",
+      "lookup:by_username"
+    ],
+    "session_delete_by_id": [
+      "session",
+      "action:delete_by_session_id"
+    ],
+    "session_delete_by_mac": [
+      "session",
+      "action:delete_by_mac"
+    ],
+    "tacacs_authentication_list": [
+      "device_admin_authentication",
+      "list"
+    ],
+    "tacacs_authorization_list": [
+      "device_admin_authorization",
+      "list"
+    ],
+    "tacacs_command_sets_list": [
+      "tacacscommandsets",
+      "list"
+    ],
+    "tacacs_condition_list": [
+      "device_admin_condition",
+      "list"
+    ],
+    "tacacs_policy_set_create": [
+      "device_admin_policy_set",
+      "create"
+    ],
+    "tacacs_policy_set_delete": [
+      "device_admin_policy_set",
+      "delete"
+    ],
+    "tacacs_policy_set_get": [
+      "device_admin_policy_set",
+      "get"
+    ],
+    "tacacs_policy_set_list": [
+      "device_admin_policy_set",
+      "list"
+    ],
+    "tacacs_policy_set_update": [
+      "device_admin_policy_set",
+      "update"
+    ],
+    "tacacs_shell_profiles_list": [
+      "tacacsprofile",
+      "list"
+    ],
+    "task_get": [
+      "task",
+      "get"
+    ]
+  },
+  "_known_runtime_gaps": "RESOLVED (owner ruling 2026-12): server.py has no gap here. Its runtime gate consults the registry (registry.is_destructive_call), so every route in destructive_unsafe_writes (33 POST/PUT routes: deployment topology, certificate generate/CSR/replace, ERS system certificate import, upgrade/rollback/import ...) is refused in read-only mode and needs confirm=true with ALLOW_DESTRUCTIVE=1. RULE: an Open API or ERS GET is never destructive, so state-changing GETs (exim export cancel/discard, duo-identitysync sync, ERS acibindings/getall) are ordinary reads. The only GET exception is the legacy MnT CoA gate (/coa/ reauth/disconnect), which stays destructive. ERS non-GET 'action:*' routes are classified by the generator. Certificate export is deliberately NOT destructive.",
+  "destructive_unsafe_writes": [
+    {
+      "method": "POST",
+      "path": "/api/v1/upgrade-patch/patch-install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/upgrade-patch/patch-install/pre-checks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rollback/patch-rollback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rollback/patch-rollback/pre-checks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/upgrade/proceed/initiate-upgrade"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/upgrade/stage/start-stage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/upgrade/stage/cancel-stage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/exim/import/posture"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/exim/import/posture/complete-import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/exim/import/posture/rollback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/trustsec/virtualnetwork/bulk/delete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certs/ise-root-ca/regenerate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certs/renew-certificate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certs/signed-certificate/bind"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/promote"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/sync-node/{hostname}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/license/system/register"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/trustsec/coa/push"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/stop-replication"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/node"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/deployment/node/{hostname}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/primary"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/standalone"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/deployment/pan-ha"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/node-group"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/deployment/node-group/{nodeGroupName}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/node-group/{nodeGroupName}/add-node"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/deployment/node-group/{nodeGroupName}/remove-node"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certs/system-certificate/generate-selfsigned-certificate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certs/certificate-signing-request"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certs/certificate-signing-request/intermediate-ca"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/certs/system-certificate/{hostName}/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/ers/config/systemcertificate"
+    }
+  ]
+}
